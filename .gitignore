@@ -1,2 +1,8 @@
 data/
 logs/
+
+# Logs - never upload
+/logs/
+
+# Large generated Excel file
+/output/court_regex/court_judgement_regex.xlsx
