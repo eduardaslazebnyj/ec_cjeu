@@ -1,0 +1,46 @@
+# ec_cjeu — Python packages needed to run the notebooks
+#
+# Python 3.12 (the notebooks were last run with Python 3.12.3).
+#
+# Install:
+#   python3.12 -m venv .venv
+#   .venv/bin/pip install -r requirements.txt
+#   .venv/bin/playwright install chromium      # browser used by 01_commission/09
+#
+# Not installed by pip (see the README, section "Requirements"):
+#   - Poppler `pdftotext`  - native PDF text fallback (01_commission/02, 04, 07, 10; 02_court/04)
+#   - MinerU               - OCR fallback for scanned PDFs; the notebooks call the
+#                            `mineru` command (or the older `magic-pdf`)
+#   - a vLLM server        - serves the Gemma models for the classification notebooks
+#                            through an OpenAI-compatible endpoint
+#
+# Versions are not pinned yet. Before the release, freeze the working environment:
+#   .venv/bin/pip freeze > requirements.lock.txt
+
+# Notebooks
+jupyterlab
+ipykernel                 # also provides IPython.display
+
+# Tables and spreadsheets
+pandas                    # all notebooks
+numpy                     # 02_court/02
+openpyxl                  # Excel input and output
+pyarrow                   # Parquet output (04_citation_network)
+
+# Web retrieval
+requests                  # Commission pages, EUR-Lex, InfoCuria, DB-COMP
+httpx                     # asynchronous calls to the vLLM server
+aiohttp                   # 04_citation_network/validate_llm_*
+playwright                # 01_commission/09 (pages that need a real browser)
+
+# HTML and PDF text
+beautifulsoup4            # HTML parsing
+charset-normalizer        # encoding detection for older HTML
+PyMuPDF                   # first-choice PDF text extraction (imported as fitz)
+
+# LLM output handling
+json-repair               # repairs malformed JSON returned by the model
+
+# Progress and plots
+tqdm
+matplotlib                # 04_citation_network/classify_commission_documents_*
