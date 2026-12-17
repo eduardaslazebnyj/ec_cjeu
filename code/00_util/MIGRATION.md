@@ -135,6 +135,10 @@ The headings below use the new file names.
 ## Progress
 
 - [x] 01_commission/01, 02, 03 (registry) — rewritten on 17 December 2026 (see below)
+- [x] 01_commission/04, 05 (legacy) — rewritten on 17 December 2026 (see below)
+- [x] 01_commission/06, 07, 08 (DB-COMP) — rewritten on 17 December 2026 (see below)
+- [x] 01_commission/09, 10 (decisions added from the CGS list) — rewritten on 17 December 2026 (see below)
+- [x] 01_commission/11–14 (final manifest) — rewritten on 17 December 2026 (see below)
 - [ ] all other notebooks
 
 ### Registry notebooks 01–03: what changed in their outputs
@@ -155,6 +159,140 @@ The headings below use the new file names.
   model errors appear in `classification_error`; new columns `is_commission_decision`,
   `in_study_scope` (was `include_candidate`), `text_selection`, `model_root`,
   `vllm_version`.
+
+### Legacy notebooks 04–05: what changed
+
+- **04, helpers:** paths (`COM_LEGACY`), CELEX normalisation (`identifiers`; identical
+  results on all 437 CELEX values), download log (`state`), checksums and export
+  (`table_io`), HTTP session (`web`). The parser, the entry IDs (`COMLEG_<year>_<hash>`),
+  the file names and the document IDs are unchanged.
+- **04, index pages:** a year page without the heading "Index of antitrust formal
+  decisions" yields no entries and is marked `not_an_index_page` in `source_pages`
+  (removes the two junk 1966 entries).
+- **04, EUR-Lex 202:** up to three retries (5, 10, 20 s, or the server's Retry-After, at
+  most 30 s). The 139 earlier failures were all 202.
+- **04, placeholder pages:** HTML with under 1,000 characters of visible text is a failed
+  attempt (`placeholder_page`), also when the file is already on disk; such files are
+  left out of `documents` and listed in `logs/com_legacy/orphan_cached_documents.csv`.
+  Expected: the 24 HTML files of 514 characters. Notebook 11's
+  `check_514_character_html` flag should then no longer fire.
+- **04, Official Journal links:** entries without CELEX but with series, issue, date and
+  page get EUR-Lex OJ addresses (`uriserv:OJ.C_.1990.239.01.0002.01.ENG`, EN/DE x
+  HTML/PDF), saved as `OJ_<S>_<YYYY>_<issue>_<page>_<LANG>.<fmt>`. About 7 entries qualify.
+- **04, tables:** `records` gains `celex_as_published`, `source_line_index`,
+  `source_text`; `source_pages` gains `final_url`, `html_title`, `sha256`,
+  `file_size_bytes`, `retrieved_at_utc`, `http_status` (empty for pages cached before
+  this was recorded); `download_failures` holds only attempts for current entries, and
+  its `error` notes the 202 retries. All sheets and columns that notebook 11 reads stay.
+- **05:** extraction through `text_extraction` with notebook 02's settings (identical to
+  the old code on all samples with the old checks); OCR time limit 60 s per page, 30 min
+  to 2 h (was 5 min). Processing version 2.1: results from 2.0 are reused unless the
+  encoding or fragmentation check played a part (expected: the two TACA PDFs and any
+  non-Latin texts). The raw SHA-256 is checked for every file before extraction.
+- **05, outputs:** no Markdown copies any more (`data/processed/com_legacy/markdown/`
+  can be deleted) and no `markdown_path` column; manifest gains `processing_version`
+  and `related_source_entry_ids`; workbook sheets `documents` and `summary` (the
+  `review` sheet is gone: filter `processing_status`). The log now appends one line per
+  document instead of rewriting the file.
+
+### DB-COMP notebooks 06–08: what changed
+
+- **06, file names:** five DB-COMP file names are shared by 11 documents (e.g. the two
+  Microsoft Teams cases, three Amazon entries). The old code saved the first and marked
+  the others `already_present` with the same file, so 11 rows pointed at 5 PDFs. Shared
+  names now get `__<first 12 characters of the URL's SHA-256>` (as notebook 07 already did
+  for texts), and those 11 documents are downloaded again; all other files are reused.
+  The old shared files (`38091-Eutilia-(Dec-2001).pdf`, `AT_40127_7486404_2661_5.pdf`,
+  `AT_40522_8986595_2868_7.pdf`, `AT_40703_8990760_1533_5.pdf`, `AT_40721_7220.pdf`) are no
+  longer used and can be deleted after the re-run.
+- **06, provenance:** manifest gains `local_file_name`, `sha256`, `file_size_bytes`; the
+  query is stored in `html/query.json` and the notebook stops if cached pages belong to
+  another query; new `db_comp.xlsx` with `documents` and `search_pages` (page URL,
+  SHA-256, size, retrieval time or, for old pages, file time, results per page).
+- **06, failures:** a failed download no longer stops the notebook; it is listed and
+  recorded in `download_error`.
+- **06, helpers:** paths, session, downloads (`.part` file first), log and export from
+  `00_util`. Parser unchanged. Metadata kept as displayed (`399904`, EMO's 1969 date),
+  explained in the Markdown.
+- **07:** shared extraction with notebook 02's settings (identical text, method and MinerU
+  call to the old code on all sample PDFs). New `review` status: version 1.0 called every
+  non-empty text `success`; its texts are checked again without re-extraction and marked
+  `review` where they fail the checks (likely some of the 19 OCR texts and the one text
+  where OCR failed). Version 1.0 results are extracted again only where a changed check
+  alone moved a document to the next method (likely the 3 `encoding_corruption` ones).
+  The PDF's SHA-256 is checked against notebook 06 before extraction (so 06 must be re-run
+  first). Rows of documents not downloaded stay in the manifest (`not_downloaded`).
+  Manifest gains `review_reason`, `processing_version`, `chars_per_page`; paths stored as
+  `data/...`; new `db_comp_processing.xlsx` (`documents`, `summary`).
+- **08:** uses notebook 03's classes, instructions (with "registry" replaced by "DB-COMP"),
+  dates and derived columns (`is_commission_decision`, `in_study_scope`).
+  `CLASSIFICATION_VERSION` 2.0-dbcomp, so all 837 documents are classified again. `include`
+  is kept, now equal to `in_study_scope`, because notebook 11 reads it. Also: text SHA-256
+  computed afresh; a result is exported only if it belongs to the current text and
+  metadata (the old export took the latest result by URL alone); failed or unclassified
+  rows get an empty class, `include` false and the reason in `classification_error`;
+  review texts are classified too; new columns `document_date`, `decision_date`,
+  `publication_date`, `publication_date_source` (`source_metadata` instead of
+  `registry_metadata`), `processing_status`, `model_root`, `vllm_version`,
+  `classified_at_utc`. Downstream: notebook 11's prefilter no longer sees
+  `other_non_substantive` from DB-COMP (03's `other_document` is not prefiltered, as for
+  the registry); notebook 14's rules workbook has single-label rules only for
+  `rejection_of_complaint`, `press_release_or_memo` and `market_test_notice`, so other
+  DB-COMP classes come out `UNMATCHED` (kept) until rules are added.
+
+### CGS additions 09–10: what changed
+
+- **09, context:** Markdown rewritten around the CGS list (`input/cgs_decisions_1964_2004.xlsx`,
+  517 decisions 1964–2004): the 16 decisions are CGS decisions the three systematic sources
+  did not provide and that could be found (14 under Article 90 EEC / 86 EC, 2 procedural
+  under Regulation 17); decisions not found were left out, so the step adds decisions
+  rather than closing every gap. `decision_label` is a preliminary CGS label.
+- **09, CGS link:** each input row is linked to its CGS entry by date and title (new columns
+  `cgs_int_id`, `cgs_case_name`, `cgs_formal_decision`, `cgs_article_of_law`; all 16 link,
+  the Italian ports row to two entries, 418 and 419); rows without a CGS entry are printed.
+- **09, input read as text:** `case_numbers_normalized` is now `511`, not `511.0`.
+- **09, provenance:** new columns `retrieved_at_utc`, `file_modified_utc`,
+  `validation_reason`; new `com_manual.xlsx` with `downloads` and `inputs` (SHA-256 and row
+  count of the input table and the CGS list). Rows are sorted by number.
+- **09, rows without URL:** still kept in the output as `missing_url` (unchanged behaviour).
+- **09, code:** paths, reading, checksums and export from `00_util`; the Playwright download
+  and the checks on EUR-Lex responses are unchanged.
+- **10:** shared extraction with notebook 02's settings, processing version 1.1 (results of
+  1.0 are reused unless a changed check alone decided them; none of the 16 is affected, so
+  all are reused). The raw SHA-256 is checked before extraction; rows sorted 1, 2, ..., 16
+  instead of 1, 10, 11, ...; new column `chars_per_page`; new `com_manual_processing.xlsx`
+  (`documents`, `summary`). All columns notebook 11 joins on and reads stay (11's join
+  replayed on the test outputs: 16 of 16 rows matched, no column missing).
+
+### Final manifest 11–14: what changed
+
+- **All four:** Markdown rewritten around the purpose (one row per Commission decision that
+  could be challenged before the EU Courts, as the start of an appeal chain), the steps from
+  documents to decisions, and the hand-made merge; paths from `00_util`.
+- **11:** new column `source_key` in `files` and `prefilter_excluded` (the stable row ID
+  `legacy:document:<id>`, `registry:file:<id>`, ..., which does not change when rows are
+  added or removed, so hand-made merge numbers can be carried to a later version). Otherwise
+  the workbook is identical: run on the current outputs of 01–10 it reproduces the existing
+  `final_commission_file_manifest.xlsx` cell for cell. The obsolete
+  `check_514_character_html` flag (placeholders are now dropped in 04) is gone; reading via
+  `table_io.read_table`.
+- **12:** prompt, schema, text selection and the reuse fingerprint unchanged, so all existing
+  answers are reused (tested: the old log gives an identical workbook). Uses `llm`
+  (`call_vllm`, `server_info`, `head_tail_snippet`) and `state`; model weights and vLLM
+  version logged with new answers. `RUN_MODE=redo_all` no longer deletes the log; it asks
+  again and the newest answer is used. Heading now says what the notebook does (reads
+  identifiers to help merge); the file name is unchanged.
+- **13:** two fixes. `download_status` priority now includes `already_present` (and
+  `no_url_available`): before, a group with an `already_present` and a `failed` row was
+  marked `failed`. `source_url` now keeps the URLs of `already_present` documents too. On the
+  current merge workbook: 5 decisions change from failed/no_document to `already_present`,
+  332 decisions gain URLs (decisions without any URL: 348 → 278).
+- **14:** same rules and logic. New sheets `excluded` (every excluded row with
+  `exclusion_reason` and `class_action`) and `summary`; prints labels without a rule and
+  checks that kept decisions have extracted text (none without). With the 13 fix, 821
+  decisions instead of 816 (the 5 above: Weir Shipping/Euro Africa, Contship, IFF, SNBB,
+  Synthetic Turf); all 816 earlier decisions stay. `filtered_manifest` keeps its name and
+  columns for `03_matching`.
 
 ### Changes to 00_util that affect notebooks not yet moved
 
