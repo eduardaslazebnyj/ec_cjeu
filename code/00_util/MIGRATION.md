@@ -140,10 +140,13 @@ The headings below use the new file names.
 ### Registry notebooks 01–03: what changed in their outputs
 
 - **01:** `com_registry_cases.csv` gains `n_documents`, `n_urls`, `n_urls_downloaded`,
-  `any_download`; the workbook drops the `scope` and `review` sheets. A logged download
+  `any_download`; documents and decisions gain `download_urls` (the links that worked);
+  the workbook drops the `scope` and `review` sheets. Official Journal links from 2023 on
+  that fail are retried at EUR-Lex's act-by-act address (`OJ:C_YYYYNNNNN`); in the June
+  snapshot this concerns 56 links that all failed before. A logged download
   now supplies only download fields (before, it also overwrote document and decision
   IDs with the values of the earlier run). Otherwise byte-identical on the June snapshot.
-- **02:** paths are stored as `data/...` (before `ec_cjeu/data/...`); logged results with
+- **02:** the text manifest gains `processing_version`; paths are stored as `data/...` (before `ec_cjeu/data/...`); logged results with
   either form are reused. Processing version 1.1 uses the language-independent checks;
   files whose earlier result depended on the encoding or fragmentation check are
   extracted again. The workbook drops the `review` sheet. MinerU's Markdown is kept in
