@@ -1,0 +1,531 @@
+# Moving the notebooks onto `00_util`
+
+This file is the plan for amending the notebooks. For each notebook it
+lists the local functions that a shared one replaces, then the places where
+the shared version behaves differently, so nothing changes unnoticed. The
+notebooks themselves have not been changed yet.
+
+About 6,200 lines of function definitions in the 22 notebooks of
+`01_commission`, `02_court` and `03_matching` have a shared replacement.
+
+## How the shared modules were checked
+
+Before any notebook uses them, the modules were compared with the
+notebooks' own code and with the outputs already in `output/`:
+
+| check | result |
+|---|---|
+| `identifiers.find_commission_references`: every hit in `output/court_regex/court_decision_regex.xlsx` (sheet `occurrences`) re-normalised | 73,045 / 73,045 identical |
+| `identifiers.keys_for_value`: `lookup_keys` in `output/court_regex/court_manifest_matches.xlsx` (sheet `references`) | 39,043 / 39,043 identical; the 217 rows without keys also get none |
+| `identifiers.parse_court_case_number`: `case_number_clean`, prefix, suffix, padded number and `internal_key` in `output/court_infocuria/court_cases_discovered.xlsx` | 57,413 / 57,413 identical |
+| `identifiers.decision_keys` against 03_matching/04's `decision_identifiers` on the 816 rows of `filtered_final_manifest.xlsx` | identical |
+| `text_extraction.extract_document` against 02_court/04's `process_pdf` / `process_non_pdf` on test files (text PDF, near-empty PDF, broken PDF, cp1252 HTML, UTF-8 HTML, Latin-1 text, mojibake text, very short text) | same text, status, method, review and fallback reasons for all 8 |
+| MinerU OCR step (with a stand-in program, as MinerU is not installed on the test machine) | same result as 02_court/04 |
+| `paths`, `table_io`, `state`, `llm` (fake vLLM server), `web` (local web server) | unit checks pass |
+
+The raw documents in `data/` were not available for the check, so text
+extraction was not re-run on the real corpus. Re-processing a sample of
+real PDFs with the shared code and comparing the `clean_sha256` values
+with the stored ones is the remaining check before switching 02_court/04
+and the Commission processing notebooks.
+
+## Behaviour that differs: read before replacing
+
+Marked ⚠ in the tables below.
+
+1. **Project root.** All notebooks get `paths.PROJECT_ROOT`, which no longer
+   depends on the folder Jupyter starts in. 01_commission/09 had a
+   hard-coded fallback `/home/edik/projects/eccjeu` and 01_commission/12
+   accepted `/mnt/data`; on such machines set `ECCJEU_PROJECT_ROOT` instead.
+
+2. **`safe_filename`.** Five versions existed. The shared one is
+   01_commission/06's (`/` → `-`, spaces → `_`). 01/01, 01/12 and 02_court/03
+   turned `/` into `_`, and 01/09 kept accented letters. Where file names
+   must match files already downloaded, keep the local version or
+   re-download; otherwise new files get different names.
+
+3. **Text file names.** Two conventions: `decision.txt` (01_commission 07,
+   10) and `pdf_decision.txt` (02_court/04): `paths.text_path_for(...,
+   prefix_format=True)` gives the second. 01_commission 02 and 04 name text
+   files after a document id or a given file name; keep those two lines
+   local.
+
+4. **`clean_text` meant two things.** In 01/01, 01/03 and 01/06 it squeezes a
+   metadata cell onto one line → `table_io.clean_cell`. In 01/04, 01/07,
+   01/10 and 02_court/04 (and `clean_text_readable` in 01/02) it cleans a
+   whole document and keeps line breaks → `text_extraction.clean_document_text`.
+
+5. **Empty cells.** `table_io.read_table` always returns `""` for empty cells
+   and keeps strings like `NA` as text. 02_court/02's `read_manifest` did
+   not set `keep_default_na=False`, so there empty cells and `NA` became
+   NaN; code there that tests `.isna()` must test `== ""` instead.
+   02_court's `clean_str` only trimmed; `table_io.clean_cell` also collapses
+   inner whitespace, so use `first_nonempty(x)` where inner spacing matters.
+
+6. **`parse_json_list`.** 01_commission/06's version flattens the registry's
+   `{"items": [...]}` objects; that is registry-specific, keep it local.
+   02_court/03's version is the shared one.
+
+7. **Checkpoint field names.** `state.text_state_is_reusable` takes the field
+   names as arguments: 01_commission 04 and 07 store `text_path` /
+   `text_sha256` (pass `path_field="text_path", sha_field="text_sha256"`),
+   01_commission 10 and 02_court/04 store `clean_file_path` / `clean_sha256`
+   (the defaults). 01_commission 02, 04, 07 and 10 also compare
+   `processing_version` (pass `version=PROCESSING_VERSION`); 02_court/04 did
+   not. 01/02 also requires the Markdown file (`extra_path_fields=["markdown_path"]`).
+   01/04 reused only `success`, the others also `review`: pass
+   `ok_statuses=("success",)` there to keep that.
+
+8. **01_commission/02 extraction.** Its extractors return text plus metadata
+   and it also writes a Markdown copy. `text_extraction.extract_pdf` covers
+   the text part; keep the Markdown writing local.
+
+9. **Quality-check output.** `assess_text` returns two extra fields,
+   `bad_encoding_markers` and `one_char_token_ratio` (01/02 and 01/07 had
+   them, 02_court/04 did not). Nothing else changes.
+
+10. **Excel export under pandas 3.** 03_matching/01 removes characters Excel
+    cannot store from columns of type `object`. Under pandas 3 text columns
+    have type `str`, so that step silently does nothing and the export can
+    fail. `table_io.write_table` handles both pandas versions, and refuses
+    cells over Excel's 32,767-character limit instead of letting Excel cut
+    them.
+
+11. **`decision_identifiers` (03_matching/04) → `identifiers.decision_keys`.**
+    Identical on the current manifest. In edge cases the shared version,
+    which is 03_matching/03's, differs: it reads number-first references
+    (`3855/91/ECSC` → 1991, 3855), accepts the German, French and Dutch
+    suffixes `EG`, `EEG`, `UE`, `CECA`, and does not guess two-digit years
+    27–49. 03/04 read two-digit years 57–99 as 19xx and everything else as
+    20xx. Using one function makes the CGS2004 comparison and the matching
+    step read identifiers the same way. Keys are now
+    `("decision", "1997:404")` instead of `("published", 1997, 404)`.
+
+12. **`call_vllm`.** One signature for all notebooks: `call_vllm(client,
+    config, system=..., user=..., max_tokens=..., json_schema=...)`,
+    returning a dict (01_commission/05 returned a tuple). 03_matching/02's
+    token budget that grows with the number of references stays in the
+    notebook: compute `max_tokens` there and pass it in.
+
+13. **Download headers.** `web.make_session()` sends the project's own
+    User-Agent (`ZHAW-EU-Antitrust-Research/1.0`, as in 01_commission/01).
+    02_court 02 and 03 sent a desktop-browser User-Agent; to keep that, pass
+    it as `make_session(user_agent=...)`. Retries are off by default, as
+    before.
+
+
+The 01_commission notebooks were renumbered on 17 December 2026 (registry
+first). In the notes above, numbers such as "01_commission/06" or "01/06"
+use the **old** numbering:
+
+| old | new |
+|---|---|
+| 01 download_com_legacy | 04 |
+| 02 process_com_legacy | 05 |
+| 03 download_dbcomp | 06 |
+| 04 process_dbcomp | 07 |
+| 05 classify_dbcomp | 08 |
+| 06 download_com_registry | 01 |
+| 07 process_com_registry | 02 |
+| 08 classify_antitrust_registry | 03 |
+| 09–14 | unchanged |
+
+The headings below use the new file names.
+
+## Progress
+
+- [x] 01_commission/01, 02, 03 (registry) — rewritten on 17 December 2026 (see below)
+- [ ] all other notebooks
+
+### Registry notebooks 01–03: what changed in their outputs
+
+- **01:** `com_registry_cases.csv` gains `n_documents`, `n_urls`, `n_urls_downloaded`,
+  `any_download`; the workbook drops the `scope` and `review` sheets. A logged download
+  now supplies only download fields (before, it also overwrote document and decision
+  IDs with the values of the earlier run). Otherwise byte-identical on the June snapshot.
+- **02:** paths are stored as `data/...` (before `ec_cjeu/data/...`); logged results with
+  either form are reused. Processing version 1.1 uses the language-independent checks;
+  files whose earlier result depended on the encoding or fragmentation check are
+  extracted again. The workbook drops the `review` sheet. MinerU's Markdown is kept in
+  OCR text, as before.
+- **03:** text hash computed afresh; `FORCE_RECLASSIFY` no longer empties the export;
+  model errors appear in `classification_error`; new columns `is_commission_decision`,
+  `in_study_scope` (was `include_candidate`), `text_selection`, `model_root`,
+  `vllm_version`.
+
+### Changes to 00_util that affect notebooks not yet moved
+
+- `text_extraction` now uses language-independent checks by default
+  (`check_rules="unicode"`) and strips MinerU's Markdown (`mineru_strip_markdown=True`).
+  02_court/04 did both the old way: pass `check_rules="latin"` to keep its results
+  identical, or re-run it with the new checks.
+- `state.append_jsonl` now starts a new line after a half-written one and writes to disk
+  at once (as 01_commission/03 did).
+
+## Per notebook
+
+#### 01_commission/01_download_com_registry.ipynb  (10 functions, ~113 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_download_event` | `state.append_jsonl` |
+| `clean_text` | `table_io.clean_cell` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `json_safe` | `table_io.json_safe` |
+| `parse_json_list` | `table_io.parse_json_list ⚠` |
+| `repo_relative` | `paths.repo_path` |
+| `safe_filename` | `paths.safe_filename ⚠` |
+| `sha256_file` | `table_io.sha256_file` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/02_process_com_registry.ipynb  (31 functions, ~1282 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_processing_state` | `state.append_jsonl` |
+| `assess_text` | `text_extraction.assess_text` |
+| `clean_text` | `text_extraction.clean_document_text` |
+| `count_bad_encoding_markers` | `text_extraction.count_bad_encoding_markers` |
+| `decode_bytes_smart` | `text_extraction.decode_bytes` |
+| `decode_issue_count` | `text_extraction.decode_issue_count` |
+| `expected_text_name` | `paths.text_path_for` |
+| `expected_text_path` | `paths.text_path_for ⚠` |
+| `extract_declared_html_encoding` | `text_extraction.decode_bytes` |
+| `extract_pdf_mineru` | `text_extraction.extract_pdf_mineru` |
+| `extract_pdf_pdftotext` | `text_extraction.extract_pdf_pdftotext` |
+| `extract_pdf_pymupdf` | `text_extraction.extract_pdf_pymupdf` |
+| `extract_text_from_html` | `text_extraction.extract_text_from_html` |
+| `extract_text_from_plain` | `text_extraction.extract_text_from_plain` |
+| `find_mineru_text` | `text_extraction.extract_pdf_mineru` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `json_safe` | `table_io.json_safe` |
+| `load_processing_state` | `state.load_latest` |
+| `normalize_unicode` | `text_extraction.normalize_unicode` |
+| `one_char_token_ratio` | `text_extraction.one_char_token_ratio` |
+| `process_file` | `text_extraction.extract_to_file (+ notebook column names)` |
+| `process_non_pdf` | `text_extraction.extract_non_pdf` |
+| `process_pdf` | `text_extraction.extract_pdf` |
+| `read_manifest` | `table_io.read_table` |
+| `repo_path` | `paths.repo_path` |
+| `resolve_repo_path` | `paths.resolve_repo_path` |
+| `run_mineru` | `text_extraction.extract_pdf_mineru` |
+| `sha256_file` | `table_io.sha256_file` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `try_pdf_extractor` | `text_extraction.extract_pdf` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/03_classify_antitrust_registry.ipynb  (10 functions, ~171 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_classification_state` | `state.append_jsonl` |
+| `call_vllm` | `llm.call_vllm` |
+| `extract_json_object` | `llm.extract_json_object` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `load_classification_state` | `state.load_latest` |
+| `read_manifest` | `table_io.read_table` |
+| `read_text_for_llm` | `llm.read_text_for_llm + head_tail_snippet` |
+| `resolve_repo_path` | `paths.resolve_repo_path` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/04_download_com_legacy.ipynb  (10 functions, ~69 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_jsonl_row` | `state.append_jsonl` |
+| `clean_text` | `table_io.clean_cell` |
+| `complete_celex` | `identifiers.complete_celex` |
+| `dedupe_keep_order` | `table_io.ordered_unique` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `normalize_celex` | `identifiers.normalize_celex` |
+| `repo_relative` | `paths.repo_path` |
+| `safe_filename` | `paths.safe_filename ⚠` |
+| `sha256_file` | `table_io.sha256_file` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/05_process_com_legacy.ipynb  (26 functions, ~624 lines)
+
+| local function | shared replacement |
+|---|---|
+| `assess_text` | `text_extraction.assess_text` |
+| `clean_text_readable` | `text_extraction.clean_document_text` |
+| `count_bad_encoding_markers` | `text_extraction.count_bad_encoding_markers` |
+| `decode_bytes_smart` | `text_extraction.decode_bytes` |
+| `decode_issue_count` | `text_extraction.decode_issue_count` |
+| `expected_text_path` | `paths.text_path_for ⚠` |
+| `extract_declared_html_encoding` | `text_extraction.decode_bytes` |
+| `extract_pdf_mineru` | `text_extraction.extract_pdf_mineru` |
+| `extract_pdf_pdftotext` | `text_extraction.extract_pdf_pdftotext` |
+| `extract_pdf_pymupdf` | `text_extraction.extract_pdf_pymupdf` |
+| `extract_text_from_html` | `text_extraction.extract_text_from_html` |
+| `extract_text_from_plain` | `text_extraction.extract_text_from_plain` |
+| `find_mineru_text` | `text_extraction.extract_pdf_mineru` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `json_safe` | `table_io.json_safe` |
+| `load_processing_state` | `state.load_latest` |
+| `normalize_unicode` | `text_extraction.normalize_unicode` |
+| `one_char_token_ratio` | `text_extraction.one_char_token_ratio` |
+| `process_non_pdf` | `text_extraction.extract_non_pdf` |
+| `process_pdf` | `text_extraction.extract_pdf` |
+| `repo_relative` | `paths.repo_path` |
+| `run_mineru` | `text_extraction.extract_pdf_mineru` |
+| `sha256_file` | `table_io.sha256_file` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `try_extractor` | `text_extraction.extract_pdf` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/06_download_dbcomp.ipynb  (2 functions, ~16 lines)
+
+| local function | shared replacement |
+|---|---|
+| `clean_text` | `table_io.clean_cell` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+
+#### 01_commission/07_process_dbcomp.ipynb  (23 functions, ~493 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_processing_state` | `state.append_jsonl` |
+| `assess_text` | `text_extraction.assess_text` |
+| `clean_text` | `text_extraction.clean_document_text` |
+| `count_bad_encoding_markers` | `text_extraction.count_bad_encoding_markers` |
+| `expected_text_path` | `paths.text_path_for ⚠` |
+| `extract_pdf_mineru` | `text_extraction.extract_pdf_mineru` |
+| `extract_pdf_pdftotext` | `text_extraction.extract_pdf_pdftotext` |
+| `extract_pdf_pymupdf` | `text_extraction.extract_pdf_pymupdf` |
+| `find_mineru_text` | `text_extraction.extract_pdf_mineru` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `json_safe` | `table_io.json_safe` |
+| `load_processing_state` | `state.load_latest` |
+| `normalize_unicode` | `text_extraction.normalize_unicode` |
+| `one_char_token_ratio` | `text_extraction.one_char_token_ratio` |
+| `process_pdf` | `text_extraction.extract_pdf` |
+| `read_manifest` | `table_io.read_table` |
+| `repo_path` | `paths.repo_path` |
+| `resolve_manifest_path` | `paths.resolve_repo_path` |
+| `run_mineru` | `text_extraction.extract_pdf_mineru` |
+| `sha256_file` | `table_io.sha256_file` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `try_extractor` | `text_extraction.extract_pdf` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/08_classify_dbcomp.ipynb  (10 functions, ~168 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_classification_state` | `state.append_jsonl` |
+| `call_vllm` | `llm.call_vllm` |
+| `extract_json_object` | `llm.extract_json_object` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `load_classification_state` | `state.load_latest` |
+| `read_manifest` | `table_io.read_table` |
+| `read_text_for_llm` | `llm.read_text_for_llm + head_tail_snippet` |
+| `resolve_repo_path` | `paths.resolve_repo_path` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/09_download_com_manual.ipynb  (5 functions, ~45 lines)
+
+| local function | shared replacement |
+|---|---|
+| `clean_value` | `table_io.clean_cell` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `repo_relative` | `paths.repo_path` |
+| `safe_filename` | `paths.safe_filename ⚠` |
+| `sha256_file` | `table_io.sha256_file` |
+
+#### 01_commission/10_process_com_manual.ipynb  (33 functions, ~1325 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_processing_state` | `state.append_jsonl` |
+| `as_bool` | `table_io.as_bool` |
+| `assess_text` | `text_extraction.assess_text` |
+| `clean_text` | `text_extraction.clean_document_text` |
+| `count_bad_encoding_markers` | `text_extraction.count_bad_encoding_markers` |
+| `decode_bytes_smart` | `text_extraction.decode_bytes` |
+| `decode_issue_count` | `text_extraction.decode_issue_count` |
+| `expected_text_name` | `paths.text_path_for` |
+| `expected_text_path` | `paths.text_path_for ⚠` |
+| `extract_declared_html_encoding` | `text_extraction.decode_bytes` |
+| `extract_pdf_mineru` | `text_extraction.extract_pdf_mineru` |
+| `extract_pdf_pdftotext` | `text_extraction.extract_pdf_pdftotext` |
+| `extract_pdf_pymupdf` | `text_extraction.extract_pdf_pymupdf` |
+| `extract_text_from_html` | `text_extraction.extract_text_from_html` |
+| `extract_text_from_plain` | `text_extraction.extract_text_from_plain` |
+| `find_mineru_text` | `text_extraction.extract_pdf_mineru` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `json_safe` | `table_io.json_safe` |
+| `load_processing_state` | `state.load_latest` |
+| `markdown_to_plain_text` | `text_extraction.markdown_to_plain_text` |
+| `normalize_unicode` | `text_extraction.normalize_unicode` |
+| `one_char_token_ratio` | `text_extraction.one_char_token_ratio` |
+| `process_file` | `text_extraction.extract_to_file (+ notebook column names)` |
+| `process_non_pdf` | `text_extraction.extract_non_pdf` |
+| `process_pdf` | `text_extraction.extract_pdf` |
+| `read_manifest` | `table_io.read_table` |
+| `repo_path` | `paths.repo_path` |
+| `resolve_repo_path` | `paths.resolve_repo_path` |
+| `run_mineru` | `text_extraction.extract_pdf_mineru` |
+| `sha256_file` | `table_io.sha256_file` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `try_pdf_extractor` | `text_extraction.extract_pdf` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/11_prepare_final_manifest.ipynb  (1 functions, ~6 lines)
+
+| local function | shared replacement |
+|---|---|
+| `project_root` | `paths.PROJECT_ROOT` |
+
+#### 01_commission/12_classify_final_manifest.ipynb  (11 functions, ~127 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_jsonl_record` | `state.append_jsonl` |
+| `call_vllm` | `llm.call_vllm` |
+| `clean_scalar` | `table_io.clean_cell` |
+| `extract_json_object` | `llm.extract_json_object` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `latest_checkpoint_records` | `state.latest_by_key(order_by=...)` |
+| `load_jsonl_records` | `state.read_jsonl` |
+| `ordered_unique` | `table_io.ordered_unique` |
+| `resolve_manifest_path` | `paths.resolve_repo_path` |
+| `safe_filename` | `paths.safe_filename ⚠` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 01_commission/13_merge_final_manifest.ipynb  (1 functions, ~9 lines)
+
+| local function | shared replacement |
+|---|---|
+| `project_root` | `paths.PROJECT_ROOT` |
+
+#### 01_commission/14_filter_relevant_manifest.ipynb  (1 functions, ~6 lines)
+
+| local function | shared replacement |
+|---|---|
+| `project_root` | `paths.PROJECT_ROOT` |
+
+#### 02_court/01_build_court_case_collection.ipynb  (7 functions, ~115 lines)
+
+| local function | shared replacement |
+|---|---|
+| `clean_case_number` | `identifiers.parse_court_case_number` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `first_nonempty` | `table_io.first_nonempty` |
+| `make_internal_key` | `identifiers.court_internal_key` |
+| `normalize_suffix` | `identifiers.normalize_court_suffix` |
+| `normalize_year` | `identifiers.expand_year` |
+| `polite_sleep` | `web.polite_sleep` |
+
+#### 02_court/02_build_court_document_collection.ipynb  (6 functions, ~49 lines)
+
+| local function | shared replacement |
+|---|---|
+| `clean_str` | `table_io.first_nonempty / clean_cell ⚠` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `first_nonempty` | `table_io.first_nonempty` |
+| `normalize_whitespace` | `table_io.clean_cell` |
+| `read_manifest` | `table_io.read_table` |
+| `save_table` | `table_io.write_table` |
+
+#### 02_court/03_download_court_documents.ipynb  (10 functions, ~77 lines)
+
+| local function | shared replacement |
+|---|---|
+| `clean_str` | `table_io.first_nonempty / clean_cell ⚠` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `first_nonempty` | `table_io.first_nonempty` |
+| `get_download_session` | `web.make_session` |
+| `ordered_unique` | `table_io.ordered_unique` |
+| `parse_json_list` | `table_io.parse_json_list ⚠` |
+| `polite_sleep` | `web.polite_sleep` |
+| `read_manifest` | `table_io.read_table` |
+| `repo_path` | `paths.repo_path` |
+| `safe_filename` | `paths.safe_filename ⚠` |
+
+#### 02_court/04_process_court_documents.ipynb  (33 functions, ~1259 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_processing_state` | `state.append_jsonl` |
+| `as_bool` | `table_io.as_bool` |
+| `assess_text` | `text_extraction.assess_text` |
+| `clean_text` | `text_extraction.clean_document_text` |
+| `count_bad_encoding_markers` | `text_extraction.count_bad_encoding_markers` |
+| `decode_bytes_smart` | `text_extraction.decode_bytes` |
+| `decode_issue_count` | `text_extraction.decode_issue_count` |
+| `expected_text_name` | `paths.text_path_for` |
+| `expected_text_path` | `paths.text_path_for ⚠` |
+| `extract_declared_html_encoding` | `text_extraction.decode_bytes` |
+| `extract_pdf_mineru` | `text_extraction.extract_pdf_mineru` |
+| `extract_pdf_pdftotext` | `text_extraction.extract_pdf_pdftotext` |
+| `extract_pdf_pymupdf` | `text_extraction.extract_pdf_pymupdf` |
+| `extract_text_from_html` | `text_extraction.extract_text_from_html` |
+| `extract_text_from_plain` | `text_extraction.extract_text_from_plain` |
+| `find_mineru_text` | `text_extraction.extract_pdf_mineru` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `json_safe` | `table_io.json_safe` |
+| `load_processing_state` | `state.load_latest` |
+| `markdown_to_plain_text` | `text_extraction.markdown_to_plain_text` |
+| `normalize_unicode` | `text_extraction.normalize_unicode` |
+| `one_char_token_ratio` | `text_extraction.one_char_token_ratio` |
+| `process_file` | `text_extraction.extract_to_file (+ notebook column names)` |
+| `process_non_pdf` | `text_extraction.extract_non_pdf` |
+| `process_pdf` | `text_extraction.extract_pdf` |
+| `read_manifest` | `table_io.read_table` |
+| `repo_path` | `paths.repo_path` |
+| `resolve_repo_path` | `paths.resolve_repo_path` |
+| `run_mineru` | `text_extraction.extract_pdf_mineru` |
+| `sha256_file` | `table_io.sha256_file` |
+| `state_is_reusable` | `state.text_state_is_reusable / file_state_is_reusable / record_matches` |
+| `try_pdf_extractor` | `text_extraction.extract_pdf` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 03_matching/01_court_decision_regex.ipynb  (9 functions, ~108 lines)
+
+| local function | shared replacement |
+|---|---|
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `normalize_case_simple` | `identifiers.normalize_case_simple` |
+| `normalize_case_subseries` | `identifiers.normalize_case_subseries` |
+| `normalize_celex` | `identifiers.normalize_celex_match` |
+| `normalize_oj_reference` | `identifiers.normalize_oj_reference` |
+| `repo_path` | `paths.repo_path` |
+| `resolve_repo_path` | `paths.resolve_repo_path` |
+| `sanitize_excel_text` | `table_io.sanitize_for_excel` |
+| `scan_text` | `identifiers.find_commission_references` |
+
+#### 03_matching/02_classify_relationship_direct_appeals.ipynb  (6 functions, ~102 lines)
+
+| local function | shared replacement |
+|---|---|
+| `append_jsonl` | `state.append_jsonl` |
+| `call_vllm` | `llm.call_vllm` |
+| `find_project_root` | `paths.PROJECT_ROOT` |
+| `load_latest_checkpoint` | `state.load_latest` |
+| `resolve_repo_path` | `paths.resolve_repo_path` |
+| `utc_now_iso` | `table_io.utc_now_iso` |
+
+#### 03_matching/03_match_to_manifest.ipynb  (7 functions, ~49 lines)
+
+| local function | shared replacement |
+|---|---|
+| `case_keys` | `identifiers.case_keys` |
+| `celex_pairs` | `identifiers.celex_pairs` |
+| `formal_pairs` | `identifiers.formal_pairs` |
+| `keys_for_field` | `identifiers.keys_for_value` |
+| `published_pairs` | `identifiers.published_pairs` |
+| `split_aliases` | `identifiers.split_aliases` |
+| `textval` | `table_io.first_nonempty` |
+
+#### 03_matching/04_compare_cgs2004_to_manifest.ipynb  (3 functions, ~29 lines)
+
+| local function | shared replacement |
+|---|---|
+| `decision_identifiers` | `identifiers.decision_keys ⚠` |
+| `dockets` | `identifiers.docket_keys` |
+| `text` | `table_io.first_nonempty` |
+
