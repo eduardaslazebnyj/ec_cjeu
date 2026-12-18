@@ -10,7 +10,7 @@ and the General Court's judgment can be appealed to the Court of Justice. Before
 1989, when the General Court (then the Court of First Instance) was created,
 challenges went directly to the Court of Justice. One Commission decision can
 therefore start several court proceedings, which may be joined and may be appealed
-further. We call such a sequence an **appeal chain**.
+further. Such a sequence is referred to here as an **appeal chain**.
 
 The Commission's decisions and the courts' proceedings are published in separate
 places, with identifiers that changed over the decades. No single source lists all
@@ -145,9 +145,9 @@ comprehensive empirical investigation*, Legal Studies 42(4), 620–648 (2022),
 
 ## Pipeline
 
-Run the notebooks in the order below; each reads the outputs of the ones before it.
-Each notebook begins with what it does, why, and what it reads and writes; this
-section gives the overview.
+The notebooks run in the order below; each reads the outputs of those before it.
+Each notebook opens with its purpose, its method and the files it reads and writes;
+this section gives the overview.
 
 ### 1. Commission decisions — `code/01_commission/`
 
@@ -204,7 +204,7 @@ numbers and copy suffixes will be cleaned up before the release.
 
 ### Shared code — `code/00_util/`
 
-Helper modules used by the Commission notebooks: folder layout (`paths`), reading
+Helper modules shared by the notebooks: folder layout (`paths`), reading
 and writing tables (`table_io`), resumable logs (`state`), downloads (`web`), text
 extraction (`text_extraction`), calls to the language model (`llm`) and the
 identifier patterns (`identifiers`). See [code/00_util/README.md](code/00_util/README.md).
@@ -345,7 +345,7 @@ removed or renamed before the release.
   `output/com_registry/com_registry.xlsx`)
 
 The page always serves the current export, so a new download will differ from this
-file. Use the SHA-256 to confirm that a copy is the snapshot used here. A later export
+file; the SHA-256 identifies the snapshot used here. A later export
 (downloaded 17 December 2026, 762 cases, SHA-256
 `d752f65434260b99c41ce5c31ed4e605fd8cee0211c728844c64b958b96696da`) was not used: it
 leaves `caseInitiationDate` and `caseType` empty for every case.
@@ -362,15 +362,15 @@ from after 2004 checks the language-model classifications for the later period.
 
 ## Known limitations
 
-- No source is complete, and some decisions could not be retrieved from any of them.
-  The additions from the CGS list close some gaps, not all.
+- No source is complete, and some decisions could not be retrieved from any of them;
+  the additions from the CGS list close some of these gaps.
 - The historical index was maintained by hand and contains errors; the parser keeps
   the text as published.
 - Decisions adopted before 1973 often have no English version; the German text is
   used instead.
 - Source metadata (dates, case numbers) can be wrong; DB-COMP's dates, for example,
-  are not always the adoption date. They are kept as published and checked against the
-  documents when the rows are merged.
+  are not always the adoption date. Metadata are kept as published and checked against
+  the documents when rows are merged.
 - By design, only judgments are searched (see *Judgments only* above): challenges that
   ended by order are not linked, although they did challenge the decision.
 - Rejections of complaints are not part of the decision list, although they can be
