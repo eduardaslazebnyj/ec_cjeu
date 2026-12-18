@@ -294,12 +294,79 @@ The headings below use the new file names.
   Synthetic Turf); all 816 earlier decisions stay. `filtered_manifest` keeps its name and
   columns for `03_matching`.
 
-### Changes to 00_util that affect notebooks not yet moved
+### Court notebooks 02_court 01–04: what changed
+
+Each was run next to the old version on the same input (the court searches and downloads
+against stand-ins for InfoCuria built from the real `court_cases_discovered.xlsx`,
+`court_cases.xlsx` and `court_documents.xlsx`; the text extraction on HTML, text and PDF
+files including damaged ones). Outputs were identical unless stated.
+
+- **01:** case numbers through `identifiers.parse_court_case_number` (all 57,413 real rows
+  give the same parts and `internal_key`); workbook through `write_table`. Same workbook
+  and search log.
+- **02:** paths, `read_table`, `write_table` (CSV and xlsx), `append_jsonl` for the metadata
+  log (records unchanged, written to disk at once). The unused download and joined-case
+  settings left over from an earlier version were removed. Same three tables (CSV and
+  xlsx) and log; only the wording of the "no reply hit matched" error differs. The
+  notebook keeps its own `parse_case_number` (it also reads slash keys) and reads the
+  45 GB log line by line (`state.read_jsonl` would load it whole).
+- **03:** `read_table`, `make_session`, `polite_sleep`, `parse_json_list`,
+  `ordered_unique`, `safe_filename`, `repo_path`, `write_jsonl`, `write_table`. Same table
+  and the same downloaded files. Two differences: (1) the download log of an earlier run is
+  now read (`read_table` reads JSONL; the old `read_manifest` read it as CSV, failed with
+  "Error tokenizing data" and continued without it). On the machine where the files were
+  downloaded nothing changes, because files on disk are recognised anyway; (2) a list of
+  tried addresses longer than an Excel cell is shortened in the `.xlsx` copy only (the
+  shared writer refuses such cells; the `.csv` keeps the full list).
+- **04:** `text_extraction.extract_to_file` with `check_rules="latin"`, `state`
+  (`load_latest`, `append_jsonl`, `text_state_is_reusable`), `text_path_for`. Same
+  manifest, text files and log; a second run reuses every `success` and `review` result.
+
+### Matching notebooks 03_matching 01–04: what changed
+
+- **01:** `identifiers.find_commission_references`, `write_table` + `format_workbook`.
+  Same two sheets on 300 documents built from real contexts (2,938 hits). Column widths
+  are now set from the content.
+- **02:** `llm.call_vllm` / `make_client` / `VLLMConfig.from_env`, `state.load_latest` /
+  `append_jsonl`, `read_table`. Prompt, schema and `job_id` unchanged, so the existing log
+  is reused. Same workbook and log with a stand-in model (including failed requests and
+  answers with missing job_ids); timestamps are now to the second.
+- **03:** `identifiers` (`keys_for_value` and the pair functions), `state`, `llm`. The
+  Commission tables are still read with `pandas.read_excel` so dates stay dates. The
+  fallbacks that silently used another file when an input was missing were removed (a
+  missing input now stops the run). Same three sheets on the real inputs (rebuild mode:
+  39,260 references) and with a stand-in model; the model-choice `job_id`s are unchanged.
+- **04:** `identifiers.decision_keys` and `docket_keys`; the LaTeX writer was renamed
+  `write_latex_table`. Run on the real `court_manifest_matches.xlsx` with
+  `CGS2004_FILE=input/andrea_input.xlsx`: all nine sheets and both `.tex` tables identical
+  (and equal to the earlier `andrea_coverage.tex`). With its default input,
+  `input/cgs_decisions_1964_2004.xlsx`, the notebook stops (old and new alike): that file
+  has `int_id` and `appealing_cases` instead of `case_id` and `court_case_linked`.
+
+### Two corrections after the move (18 December 2026)
+
+- **02_court/02, empty case columns.** `procLang`, `natureCode` and `ecli` were empty for
+  every case: notebook 01's search leaves them empty, and the case list's columns took
+  precedence over the metadata. They are now filled from InfoCuria's metadata (`ecli` is
+  newly read from it); `subject_matter_text` (always empty) is dropped, the subject matter
+  being in `subject_matter_en`. Only `court_cases` changes; re-run 02 with
+  `SCRAPE_MODE = "rebuild_from_cache"`.
+- **02_court/04, document ids.** The row number was appended to every `record_id` as soon as
+  one id occurred twice (`id_85906__000001`), so every id, and every answer of
+  03_matching/02 stored under it, depended on the order of the rows. It is now appended only
+  to the ids that occur more than once. `code/02_court/convert_record_ids_once.py` renames
+  the ids in the text log (02_court/04) and the classification log (03_matching/02,
+  recomputing `job_id` and `document_group_id`), so earlier results are reused. Tested on a
+  test run: all text results and all 6,528 successful classifications were reused unchanged.
+  Order: run the script once, then 02_court/04, then 03_matching/01–03. The model choices of
+  03_matching/03 are keyed by `court_ref_id`, the row order of 02's table; where documents of
+  one procedure now sort differently, a few of those choices are made again.
+
+### Changes to 00_util that affected notebooks moved later
 
 - `text_extraction` now uses language-independent checks by default
   (`check_rules="unicode"`) and strips MinerU's Markdown (`mineru_strip_markdown=True`).
-  02_court/04 did both the old way: pass `check_rules="latin"` to keep its results
-  identical, or re-run it with the new checks.
+  02_court/04 now passes `check_rules="latin"` to keep its results identical.
 - `state.append_jsonl` now starts a new line after a half-written one and writes to disk
   at once (as 01_commission/03 did).
 

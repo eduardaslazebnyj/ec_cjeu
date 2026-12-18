@@ -101,6 +101,12 @@ The released dataset will contain separate tables, each with a data dictionary, 
 - **Direct challenge** (direct appeal) — a court proceeding whose subject is the
   annulment or review of that Commission decision, or an appeal continuing such a
   proceeding.
+- **Judgments only (design choice)** — the court side is built from the courts' decisions
+  on the merits: judgments, their summaries and rectifications, and review decisions.
+  Court orders are listed in the case tables but not downloaded or searched, so a
+  challenge that ended by order (withdrawn, removed from the register, inadmissible)
+  is not linked to its decision. The dataset records which decisions were challenged
+  and decided by judgment.
 - **Citation** — any other reference to a Commission decision in a court document.
   Citations are given a role: `legal_substantive`, `background_historical`,
   `procedural_evidentiary`, `remedy_fine_penalty` or `unclear`.
@@ -309,13 +315,14 @@ ec_cjeu/
 | File | Content |
 |---|---|
 | `case-data-AT.json` | Snapshot of the Commission antitrust case registry (30 June 2026) |
-| `cgs_decisions_1964_2004.xlsx` | The CGS list of decisions up to 2004 |
+| `cgs_decisions_1964_2004.xlsx` | The CGS list of decisions up to 2004, one row per decision (517). Notebook 09 uses `int_id`; notebook 04 uses `case_id` (the same number), `appeal` (1 if appealed), `appeal_court` (`no`, `CFI`, `ECJ`) and `court_case_linked` (the court cases; empty if none) |
 | `commission_manual_injection.csv` | Decisions from the CGS list added by hand, with source URLs |
 | `final_commission_merge_input.xlsx` | The merging by hand: rows that describe the same decision |
 | `document_class_complete_rules.xlsx` | Keep or exclude rule for each class label |
 | `infocuria_manual_citations.xlsx` | Hand-curated court documents citing Commission decisions |
 
-`andrea_input.*`, `com_final_commission.xlsx`, `commission_manifest_editable.csv` and
+`andrea_input.*` (an earlier copy of the CGS list, with errors corrected in
+`cgs_decisions_1964_2004.xlsx`), `com_final_commission.xlsx`, `commission_manifest_editable.csv` and
 `final_commission_manifest_manual_changes.xlsx` are earlier working files and will be
 removed or renamed before the release.
 
@@ -364,6 +371,8 @@ from after 2004 checks the language-model classifications for the later period.
 - Source metadata (dates, case numbers) can be wrong; DB-COMP's dates, for example,
   are not always the adoption date. They are kept as published and checked against the
   documents when the rows are merged.
+- By design, only judgments are searched (see *Judgments only* above): challenges that
+  ended by order are not linked, although they did challenge the decision.
 - Rejections of complaints are not part of the decision list, although they can be
   challenged in court.
 - Some direct challenges match several candidate decisions and could not be resolved
