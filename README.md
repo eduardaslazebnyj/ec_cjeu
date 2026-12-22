@@ -168,7 +168,7 @@ classify), then four steps that turn their documents into decisions.
 | `10_process_com_manual` | Extracts text from these documents |
 | `11_prepare_final_manifest` | Brings the four sources into one table, one row per document or source entry, and removes documents that are never decisions |
 | `12_classify_final_manifest` | Reads case numbers, dates, CELEX numbers and decision references from each document with a language model, as candidates for the merging by hand |
-| *by hand* | Rows that represent the same decision get the same `candidate_to_merge` number in `input/final_commission_merge_input.xlsx` |
+| **manual step** | Merging only: rows that represent the same decision get the same `candidate_to_merge` number in `input/final_commission_merge_input.xlsx`, a copy of `12`'s output. Done by hand because identifiers, dates and metadata are inconsistent or wrong across sources; the final check that each row is one decision (see `13`) |
 | `13_merge_final_manifest` | Merges the rows of each decision |
 | `14_filter_relevant_manifest` | Keeps the decisions in scope that have a date and a downloaded document; result: `output/final_manifest/filtered_final_manifest.xlsx` |
 
