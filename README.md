@@ -102,7 +102,8 @@ The released dataset will contain separate tables, each with a data dictionary, 
   annulment or review of that Commission decision, or an appeal continuing such a
   proceeding.
 - **Judgments only (design choice)** — the court side is built from the courts' decisions
-  on the merits: judgments, their summaries and rectifications, and review decisions.
+  on the merits: judgments (including those not published in the European Court
+  Reports, `ARRET_NP`), their summaries and rectifications, and review decisions.
   Court orders are listed in the case tables but not downloaded or searched, so a
   challenge that ended by order (withdrawn, removed from the register, inadmissible)
   is not linked to its decision. The dataset records which decisions were challenged

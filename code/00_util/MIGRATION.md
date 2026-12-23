@@ -370,6 +370,134 @@ files including damaged ones). Outputs were identical unless stated.
 - `state.append_jsonl` now starts a new line after a half-written one and writes to disk
   at once (as 01_commission/03 did).
 
+## Planned changes (recorded 23 December 2026, not yet made)
+
+These changes are agreed in principle but not implemented. Each entry lists what changes, where, what has to be re-run and which text has to follow.
+
+### P1. Download `ARRET_NP` documents (02_court)
+
+**Status:** implemented 23 December 2026 in `02_court/02` (code and Markdown), `02_court/03` (Markdown) and `README.md`, together with the re-request of procedures that are open or whose closing date changed (`REFRESH_CHANGED_CASES`). **Still to confirm:** on InfoCuria, from two or three documents, that `ARRET_NP` denotes judgments not published in the European Court Reports.
+
+**Why.** The document table lists 7,343 documents coded `ARRET_NP` that are not downloaded. If they are judgments, excluding them contradicts the stated design (judgments are included, orders are not), and some challenges of Commission decisions lose their link to the judgment that decided them.
+
+**Code.**
+- `02_court/02_build_court_document_collection.ipynb`, Section 1: add `ARRET_NP` to the document types marked `relevance_flag = True`. No other code changes; 03 and 04 process whatever 02 marks.
+
+**Re-run.**
+- `02_court/02` (`rebuild_from_cache`, no requests), `02_court/03` (downloads only the new documents), `02_court/04` (extracts only the new texts).
+- `03_matching/01` (regex over all texts), `03_matching/02` (classifies only the new identifiers; needs vLLM), `03_matching/03` and `04`.
+
+**Text.**
+- `02_court/02`, Section 1: add a row for `ARRET_NP` to the table of downloaded types and remove it from the list of types not downloaded.
+- `02_court/03`, introduction: the list of downloaded types.
+- `README.md`: the design-choice bullet "Judgments only" and the corresponding known limitation; the court-side figures.
+
+### P2. One form of text extraction for all sources
+
+**Status:** planned. **Goal:** every text in the dataset, Commission and court, is produced by the same method with the same settings, so that texts from different sources are directly comparable.
+
+**Current differences.**
+
+| | Commission notebooks 02, 05, 07, 10 | `02_court/04` |
+|---|---|---|
+| OCR output (MinerU) | kept as Markdown (`mineru_strip_markdown=False`) | converted to plain text (`mineru_strip_markdown=True`) |
+| Encoding and fragmentation checks | current rules (`check_rules="unicode"`) | earlier rules (`check_rules="latin"`) |
+
+The difference concerns only texts obtained by OCR (281 Commission texts: 261 registry, 19 DB-COMP, 1 historical index; 134 court texts) and the decision whether a text needs the next method; HTML and PDF text layers are extracted identically.
+
+**Target.** Plain text and the current check rules everywhere: `mineru_strip_markdown=True` and `check_rules="unicode"` (the default) in all five notebooks.
+
+**Code and data.**
+- Commission notebooks 02, 05, 07 and 10: set `mineru_strip_markdown=True`; raise `PROCESSING_VERSION` (02, 07, 10: `1.2`; 05: `2.2`) so that the setting is recorded.
+- The 281 existing Commission OCR texts are converted to plain text with `text_extraction.markdown_to_plain_text` by a one-off script, which also updates their `text_sha256` in the processing logs; the alternative, running MinerU again on these files, costs several hours of OCR and gives the same result.
+- `02_court/04`: remove `check_rules="latin"`. Existing court texts are reused unchanged unless the rules would have decided differently: a one-off check applies both rule sets to the existing court texts and lists those whose outcome (accepted, next method, `review`) differs; only these are extracted again. Few are expected, since the rules differ only for Greek or Cyrillic text and for Portuguese words containing "Ã".
+
+**Re-run.**
+- Commission: 02, 05, 07, 10 (texts reused or converted), then 03 and 08 (they classify again the texts whose `text_sha256` changed), 11, 12.
+- Court: `02_court/04`, then `03_matching/01` and `02` for the texts that changed.
+
+**Text.**
+- `02_court/04`, Section 1: remove the sentence on the retained earlier rules.
+- Commission notebooks 02, 05, 07, 10: the sentence on MinerU's output (Markdown kept) becomes "converted to plain text".
+- `00_util/text_extraction.py` docstring and `README.md`: one extraction method for all sources.
+
+### P3. Smaller items
+
+- `.gitattributes` with `*.json -text` and `*.csv -text`, so that Git does not change line endings of data files; the README then states the checksum of the registry snapshot as downloaded (`6dd7717b…3742`, not the checksum of the Windows checkout).
+- `.gitignore`: add `.ipynb_checkpoints/` and `__pycache__/`.
+- Remove stale files that no notebook writes any more (`output/court_regex/andrea_*`, `output/final_manifest/*before_migration*`, `final_commission_manifest_processed.xlsx`, `output/com_registry/archive/`, the earlier working copies in `input/`).
+- `02_court/convert_record_ids_once.py`: delete after it has been run on the existing logs, or keep it with a note here.
+
+### P4. The dataset tables in a top-level folder
+
+**Status:** planned. **Why.** The results of the pipeline are spread over intermediate files: the decision-level court links are a sheet named `commission_merge_input` in `output/court_regex/`, and no table describes the court side at the level of the court case. The published dataset needs a small set of final tables with stable identifiers, in one place, documented column by column.
+
+**New folder** `dataset/` at the top level of the repository, next to `input/`, `output/` and `code/`. Every table is written as `.csv` (for reuse) and `.xlsx` (for reading).
+
+**Order of construction.** The Commission table is built first; the court table is derived from it, so that both describe exactly the same set of links.
+
+1. **`commission_decisions`**, one row per Commission decision in the final selection (notebook 14): identifiers (decision id, case numbers, CELEX, published reference), date, title, parties, type; the court cases that directly challenge it (and joined cases), the court cases that cite it, unresolved challenges; their counts; `direct_appeal_flag` and `citation_flag`.
+2. **`links`**, one row per court case × Commission decision × relation, taken from the decision table of step 1: relation (`direct_appeal`, `direct_appeal_joined`, `citation`, `unresolved_direct_appeal`), the court document and the reference as written, how the decision was identified (unique match, resolved by the model), the model's reason and quotation.
+3. **`court_cases`**, one row per court case (`affId`) in the case table of 02_court (52,207 cases, from 57,413 procedures), with the links of step 2 added; the procedures of a case (for example `T-41/96` and the interim-measures procedure `T-41/96 R`) are combined, and their published case numbers listed:
+   - `references_found_count`: identifiers of Commission decisions found in its judgments, qualified or not;
+   - `direct_appeal_count` and `direct_appeal_flag`: Commission decisions of the dataset it directly challenges;
+   - `citation_count` and `citation_flag`: Commission decisions of the dataset it cites;
+   - counts of references classified as unclear or not matched to a decision of the dataset;
+   - the challenged and cited decisions (decision ids and case numbers);
+   - appeals to and from the case (from `court_appeals`), `proceeding_id` for joined cases.
+4. **`references`**, one row per identifier found in a court document by 03_matching/01, also those that did not qualify, with classification and matching status: the basis of the counts in `court_cases`.
+5. Optional **`appeal_chains`**: Commission decision → direct challenge → appeal(s) to the Court of Justice, assembled from `links` and `court_appeals`.
+6. **`data_dictionary`**: description, type and origin of every column of the tables above.
+
+**Decisions (23 December 2026).**
+- **Court case level:** one row per `affId`. Joined cases have different `affId`s and keep their own rows; they share `proceeding_id`.
+- **Only decisions of the final selection count.** A reference that matches a Commission document outside notebook 14's selection is not a citation or challenge in `commission_decisions`, `links` or `court_cases`; it stays in `references` with its status.
+- **CGS is validation, not part of the dataset tables.** It covers decisions up to 2004 only. The comparison (03_matching/04) is reported as two separate analyses:
+  1. **Completeness:** how many CGS decisions are missing from the dataset, and how many decisions of the dataset up to 2004 are missing from CGS.
+  2. **Accuracy of the direct appeals:** for the decisions in both, how far the dataset's direct appeals agree with the court cases recorded by CGS (exact, partial, none, both empty), and from these, precision and recall with CGS as the reference.
+
+  The changes to 03_matching/04 are listed under P6.
+
+**Code.** A new notebook that only reads existing outputs and writes `dataset/`: `03_matching/05_build_dataset.ipynb` (or a new `code/04_dataset/`). No new requests and no model calls.
+
+**Also.** `04_citation_network/` holds older working notebooks and is not part of the pipeline; remove it or move it out of the repository before publication.
+
+**Text.** A notebook introduction like the others; in `README.md`, the section *Data records* describes `dataset/` table by table, and the pipeline overview ends with the new step.
+
+### P6. The CGS comparison as two analyses (03_matching/04)
+
+**Status:** planned. **What exists.** 03_matching/04 already matches CGS decisions to the dataset (`decision_crosswalk`), counts matched, unmatched and ambiguous CGS decisions and the dataset's decisions up to 2004 without a CGS counterpart (`coverage_summary`), and classifies the agreement of the court cases per decision (`appeal_comparison`, `appeal_summary`). Precision and recall are computed only on the optional verified sample (`input/cgs2004_appeal_review.csv`), not against CGS.
+
+**Changes.**
+- **Completeness:** one table with both directions: CGS decisions found / not found / ambiguous in the dataset, and decisions of the dataset adopted up to 2004 found / not found in CGS, each with the list of unmatched decisions for inspection. The counts exist; the table is reorganised under this heading.
+- **Accuracy of the direct appeals:** for decisions in both sources, the agreement categories as now, plus precision and recall of the dataset's direct appeals with CGS as the reference, at two levels: per decision (appealed or not) and per court case (each CGS court case found or not, each dataset court case confirmed or not). Unresolved dataset links and unreadable CGS entries stay excluded, as now.
+- Only decisions of notebook 14's selection take part (as in P4).
+- Markdown of 04, the two `.tex` tables and the README's *Technical validation* use the two headings *Completeness* and *Accuracy of the direct appeals*.
+
+**Note.** CGS is itself hand-coded and may contain errors; disagreements are listed in `review_queue` so that the accuracy figures can be qualified by checked cases.
+
+### P5. Full run from a clean state
+
+**Status:** required before publication. All outputs are produced by the final code in one pass, in this order:
+
+1. `01_commission/01`–`12` (registry, historical index, DB-COMP, manual additions, combined table, identifiers).
+2. Manual step: carry the `candidate_to_merge` groups over to the new output of 12 and review new rows (`input/final_commission_merge_input.xlsx`).
+3. `01_commission/13`–`14`.
+4. `02_court/01`–`02` (`rebuild_from_cache`), `02_court/03`, `convert_record_ids_once.py` (once, on the existing logs), `02_court/04`.
+5. `03_matching/01`–`04`, then the dataset step (P4).
+6. Update every figure in `README.md` and the notebooks' Markdown from the outputs of this run.
+
+P1 and P2 are implemented before this run if they are to be part of the published version; otherwise they are listed as limitations.
+
+### P7. Decision features from cartelex (questions for Nicole Bellert)
+
+**Status:** open; recorded 23 December 2026. The paper's feature section (Methods 2.17–2.20, Tables 6 and 11) now follows N.B.'s draft in `overleaf/archive_v2.tex`. Before the comparison with CGS:
+
+- **Independence from CGS:** which cartelex facts read the `human_index_*` and `book_*` inputs? If they carry CGS values, they are excluded for every feature compared with CGS; otherwise the comparison measures copying rather than extraction.
+- **Scope:** do the 816 rows of the cartelex manifest cover all antitrust decisions of notebook 14's selection or cartel decisions only? Are features of decisions adopted after 2004 released (without validation) or only those up to 2004?
+- **Features:** are features without a CGS counterpart (NACE, OECD sector, treaty, horizontal sub-category, cartel period, leniency applicants) released?
+- **Values for the paper:** cartelex version and Zenodo record, production generation model, translation model, column for the decision date, method for the investigation period, source for the Director-General.
+
 ## Per notebook
 
 #### 01_commission/01_download_com_registry.ipynb  (10 functions, ~113 lines)
