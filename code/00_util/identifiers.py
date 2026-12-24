@@ -27,7 +27,10 @@ Two layers:
 
 * ``find_commission_references(text)`` finds candidate references in court
   documents (03_matching/01). The patterns tolerate OCR breaks and odd
-  spacing; they aim at recall, so a later step must check the hits.
+  spacing; they aim at recall, so a later step must check the hits. A case
+  number is returned at several levels (found, normalised, candidate without
+  sub-series, digits with and without suffix; Section 1), a published
+  reference with the kind of act named before it (decision, directive, ...).
 * ``case_keys``, ``decision_keys`` and ``keys_for_value`` turn a table cell
   into comparable keys (03_matching/03, 04): a case number becomes its
   digits without leading zeros (``IV/26.760`` -> ``26760``), a decision
@@ -54,18 +57,16 @@ import re
 from typing import Any
 
 __all__ = [
-    "COMMISSION_CASE_SIMPLE_RE", "COMMISSION_CASE_SUBSERIES_RE",
-    "DECISION_OJ_REFERENCE_RE", "CELEX_DECISION_RE", "REFERENCE_FAMILIES",
-    "normalize_case_simple", "normalize_case_subseries",
-    "normalize_oj_reference", "normalize_celex_match",
+    "COMMISSION_CASE_RE", "DECISION_OJ_REFERENCE_RE", "CELEX_DECISION_RE", "REFERENCE_FAMILIES",
+    "NON_DECISION_INSTRUMENTS", "case_reference_parts", "instrument_before",
     "find_commission_references", "expand_year", "split_aliases",
-    "case_keys", "published_pairs", "celex_pairs", "formal_pairs",
+    "case_keys", "case_suffix_keys", "published_pairs", "celex_pairs", "formal_pairs",
     "decision_keys", "keys_for_value", "oj_reference_to_celex",
     "normalize_celex", "complete_celex", "parse_court_case_number",
     "court_internal_key", "normalize_court_suffix", "docket_keys",
 ]
 
-DASHES = "‐‑‒–—−"
+DASHES = "‐‑‒–—−\x96\x97"   # \x96/\x97: Windows dashes left by a wrong text decoding
 _DASH_RE = re.compile(f"[{DASHES}]")
 
 
@@ -91,44 +92,70 @@ def expand_year(year: int | str, *, pivot: int = 50) -> int:
 # ==========================================================================
 # 1. Finding Commission references in court documents (03_matching/01)
 # ==========================================================================
+#
+# A case number is read at three levels:
+#
+#   found       the text as it stands      "!V | 33.133-A", "COMP/E-3/34.117"
+#   normalised  cleaned, nothing dropped   "IV/33.133-A",   "COMP/E-3/34.117"
+#   candidate   prefix, number, suffix     "IV/33.133-A",   "COMP/34.117"
+#   key         digits only                "33133",         "34117"
+#   key+suffix  digits and suffix          "33133-A",       ""
+#
+# The sub-series (E-3, F-1, A) names the Commission unit, not the case, so the
+# candidate drops it. The suffix (A, B, ...) names one act of a case with
+# several acts (Soda-ash, IV/33.133-A to -D), so it is kept where present.
+#
+# Extraction errors that the patterns tolerate:
+#   spaces and line breaks around separators and dots   IV / 33 . 133
+#   one break inside an undotted number                 IV/26 760
+#   unusual hyphens and dashes                          COMP/E‐3/..., IV – 31.865
+#   a comma as thousands separator                      IV/33,133
+#   OCR forms of IV (only before a dotted number)       !V | 33.133, lV/33.133
+# and false hits that they reject:
+#   Roman numerals followed by a paragraph number       Annex IV.\n71, IV.24
+#   AT with fewer than five digits                      AT.\n99
+#   a title after a dash, read as a suffix              AT.39686 – Cephalon, A++
 
-# IV/61, IV/26.760, COMP/37.792, AT.39904. Spaces and line breaks are allowed
-# around the separator and the dots, and one OCR break inside an undotted
-# number ("IV/26 760"); normalisation removes them.
-COMMISSION_CASE_SIMPLE_RE = re.compile(
-    r"""
+_DASH = "\\-‐‑‒–—−\x96\x97"
+_CASE_RE = re.compile(
+    rf"""
     (?<![A-Za-z0-9])
-    (?P<prefix>COMP|IV|AT)
-    \s*
-    [./\-]
-    \s*
-    (?P<number>
-        \d{1,2}\s*\.\s*\d{3,5}(?:\s*\.\s*\d+)?
-        |
-        \d{1,2}\s+\d{3,5}
-        |
-        \d{2,6}
+    (?-i:
+        (?P<prefix>(?i:COMP)|IV|AT)                  # IV and AT upper case only: "at 12.500" is prose
+      | (?P<ocr>[!|lI1]\s?V)                         # OCR forms of IV
     )
-    (?![A-Za-z0-9.])
+    (?P<sep>\s*[./{_DASH}|\\]\s*|\s+)              # separator (a space alone: AT and COMP only)
+    (?:(?P<section>[A-Z](?:\s*[{_DASH}]\s*)?\d?)\s*/\s*   # leading sub-series: COMP/E-3/, IV/F-1/
+       |(?P<oldsec>[A-Z])\s*[{_DASH}]\s*(?=\d))           # old form IV/A-00061
+    ?
+    (?P<number>
+        \d{{1,2}}\s*\.\s*\d{{3,5}}(?:\.\d{{1,3}})?     # 33.133, 26.760.1 (not "33.133. 38", a paragraph number)
+      | \d{{1,2}},\d{{3}}(?!\d)                       # 33,133
+      | \d{{1,2}}\s+\d{{3,5}}(?!\d)                   # 26 760 (break inside the number)
+      | \d{{2,6}}                                     # 33133, 61
+    )
+    (?:(?:\s*[{_DASH}]\s*|)(?-i:(?P<suffix>[A-H]))(?![A-Za-z0-9+]|[{_DASH}]\d))?   # suffix -A, A
+    (?:\s*/\s*(?P<trail>[A-Z][{_DASH}]?\d)(?![A-Za-z0-9/])|(?P<glued>[A-Z][{_DASH}]\d)(?![A-Za-z0-9/]))?   # trailing /E-4 or E-4
+    (?![A-Za-z0-9]|\.\d)
     """,
     re.IGNORECASE | re.VERBOSE,
 )
 
-# COMP sub-series: COMP/F-2/32432, COMP/F2/99912, COMP/E-1/36.756
-COMMISSION_CASE_SUBSERIES_RE = re.compile(
-    r"""
-    (?<![A-Za-z0-9/])
-    COMP
-    \s*/\s*
-    (?P<section>[A-Z](?:\s*[-‐‑‒–—−]\s*)?\d?)
-    \s*/\s*
-    (?P<number>\d{1,2}\s*\.\s*\d{3,5}|\d{2,6})
-    (?![A-Za-z0-9]|\s*\.\s*\d)
+# Further numbers of a list after a case number: "IV/31.370 and 31.446",
+# "COMP/C-1/37.451, 37.578, 37.579". Only dotted numbers, so that
+# "paragraphs 33 and 34" is never read as a list.
+_LIST_NEXT_RE = re.compile(
+    rf"""
+    \s*(?:,|;|&|\band\b|\bet\b|\bund\b|\ben\b|\by\b|\be\b)\s*
+    (?P<number>\d{{2}}\s*[.,]\s*\d{{3}})
+    (?:(?:\s*[{_DASH}]\s*|)(?-i:(?P<suffix>[A-H]))(?![A-Za-z0-9+]|[{_DASH}]\d))?
+    (?![A-Za-z0-9]|\.\d)
     """,
     re.IGNORECASE | re.VERBOSE,
 )
 
-# Published decision references with a treaty suffix: 98/531/EC, 2003/706/EC.
+# Published decision references with a treaty suffix: 98/531/EC, 2003/706/EC,
+# and the German, French and Dutch forms (98/531/EG, 98/531/CE, 89/22/EWG).
 DECISION_OJ_REFERENCE_RE = re.compile(
     r"""
     (?<![A-Za-z0-9])
@@ -136,7 +163,7 @@ DECISION_OJ_REFERENCE_RE = re.compile(
     \s*/\s*
     (?P<part2>\d{1,4})
     \s*/\s*
-    (?P<suffix>EEC|EC|EU|ECSC|EURATOM)
+    (?P<suffix>EEC|EWG|CEE|EEG|ECSC|EGKS|CECA|EURATOM|EC|EG|CE|EU|UE)
     (?![A-Za-z0-9])
     """,
     re.IGNORECASE | re.VERBOSE,
@@ -155,72 +182,195 @@ CELEX_DECISION_RE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+# The kind of act a published reference names, from the nearest word before it
+# (within 40 characters and the same sentence): "Directive 2006/112/EC" is a
+# directive, "Commission Decision 98/531/EC" a decision.
+_INSTRUMENT_WORDS = {
+    "decision": "decision", "entscheidung": "decision", "beschluss": "decision", "décision": "decision",
+    "beschikking": "decision", "decisión": "decision", "decisione": "decision",
+    "directive": "directive", "richtlinie": "directive", "richtlijn": "directive", "directiva": "directive",
+    "direttiva": "directive",
+    "regulation": "regulation", "verordnung": "regulation", "règlement": "regulation", "verordening": "regulation",
+    "reglamento": "regulation", "regolamento": "regulation",
+    "recommendation": "recommendation", "empfehlung": "recommendation", "recommandation": "recommendation",
+}
+_INSTRUMENT_RE = re.compile(r"(?i)\b(" + "|".join(sorted(_INSTRUMENT_WORDS, key=len, reverse=True)) + r")\b")
+NON_DECISION_INSTRUMENTS = {"directive", "regulation", "recommendation"}
+
 _COMMISSION_WORD_RE = re.compile(r"\bCommission\b", re.IGNORECASE)
 _DECISION_WORD_RE = re.compile(r"\bDecision\b", re.IGNORECASE)
+_PREFIX_FORM = {"IV": "IV/", "COMP": "COMP/", "AT": "AT."}
 
 
-def normalize_case_simple(match: re.Match) -> str:
-    """``IV / 26 .760`` -> ``IV/26.760``; ``at.39904`` -> ``AT.39904``."""
-    prefix = match.group("prefix").upper()
-    number = re.sub(r"\s+", "", match.group("number"))
-    return f"AT.{number}" if prefix == "AT" else f"{prefix}/{number}"
+def _clean_number(raw: str) -> str:
+    """``33 . 133`` -> ``33.133``; ``33,133`` -> ``33.133``; ``26 760`` -> ``26760``."""
+    number = re.sub(r"\s+", "", raw).replace(",", ".")
+    return number
 
 
-def normalize_case_subseries(match: re.Match) -> str:
-    """``COMP / f – 2 / 32432`` -> ``COMP/F-2/32432``."""
-    section = _DASH_RE.sub("-", re.sub(r"\s+", "", match.group("section")).upper())
-    number = re.sub(r"\s+", "", match.group("number"))
-    return f"COMP/{section}/{number}"
+def _clean_section(raw: str | None) -> str:
+    return _DASH_RE.sub("-", re.sub(r"\s+", "", raw or "")).upper()
 
 
-def normalize_oj_reference(match: re.Match) -> str:
-    """``98 / 531 / ec`` -> ``98/531/EC``."""
-    return f"{match.group('part1')}/{match.group('part2')}/{match.group('suffix').upper()}"
+def case_reference_parts(match: re.Match) -> dict[str, Any] | None:
+    """The levels of one case-number hit, or None if the hit is rejected."""
+    raw_sep = match.group("sep")
+    ocr = match.group("ocr") is not None
+    prefix = "IV" if ocr else match.group("prefix").upper()
+    number = _clean_number(match.group("number"))
+    digits = re.sub(r"\D", "", number).lstrip("0")
+    dotted = "." in number
+    sep = raw_sep.strip()
+
+    if len(digits) < 2:
+        return None
+    before = match.string[max(0, match.start() - 6):match.start()]
+    if before.endswith("/") and not (prefix == "AT" and before.upper().endswith("COMP/")):
+        return None                                # ECDC/CA/IV/2010, EMA/COMP/453124; COMP/AT.39595 is kept
+    if not sep and prefix == "IV":                 # "IV 33133": too often a Roman numeral
+        return None
+    if not sep and prefix == "COMP" and not dotted:
+        return None
+    if sep in {"|", "\\"} and not dotted:          # OCR separators only before a dotted number
+        return None
+    if ocr and not dotted:
+        return None
+    if prefix == "IV" and sep == "." and not dotted and ("\n" in raw_sep or len(digits) < 5):
+        return None                                # Annex IV.\n71, Appendix IV.24
+    if prefix == "AT" and len(digits) != 5:
+        return None                                # AT numbers have five digits
+
+    section = _clean_section(match.group("section") or match.group("oldsec"))
+    trail = _clean_section(match.group("trail") or match.group("glued"))
+    suffix = (match.group("suffix") or "").upper()
+    head = _PREFIX_FORM[prefix]
+    normalized = head + (f"{section}/" if section and match.group("section") else
+                         f"{section}-" if section else "") + number
+    normalized += f"-{suffix}" if suffix else ""
+    normalized += f"/{trail}" if trail else ""
+    candidate = head + number + (f"-{suffix}" if suffix else "")
+    return {
+        "reference_normalized": normalized,
+        "reference_candidate": candidate,
+        "reference_key": digits,
+        "reference_key_suffix": f"{digits}-{suffix}" if suffix else "",
+        "case_prefix": prefix,
+        "case_section": section or trail,
+        "case_suffix": suffix,
+        "ocr_prefix": ocr,
+    }
 
 
-def normalize_celex_match(match: re.Match) -> str:
-    """``31998d0531`` -> ``31998D0531``."""
-    return f"3{match.group('year')}D{match.group('number')}"
+def _list_parts(first: dict[str, Any], number_raw: str, suffix_raw: str | None) -> dict[str, Any]:
+    number = _clean_number(number_raw)
+    digits = re.sub(r"\D", "", number).lstrip("0")
+    suffix = (suffix_raw or "").upper()
+    head = _PREFIX_FORM[first["case_prefix"]]
+    section = first["case_section"]
+    return {
+        "reference_normalized": head + (f"{section}/" if section else "") + number + (f"-{suffix}" if suffix else ""),
+        "reference_candidate": head + number + (f"-{suffix}" if suffix else ""),
+        "reference_key": digits,
+        "reference_key_suffix": f"{digits}-{suffix}" if suffix else "",
+        "case_prefix": first["case_prefix"],
+        "case_section": section,
+        "case_suffix": suffix,
+        "ocr_prefix": first["ocr_prefix"],
+    }
 
 
-# (reference_type, pattern, normaliser), in the order 03_matching/01 scans them.
-REFERENCE_FAMILIES = [
-    ("decision_case_number", COMMISSION_CASE_SUBSERIES_RE, normalize_case_subseries),
-    ("decision_case_number", COMMISSION_CASE_SIMPLE_RE, normalize_case_simple),
-    ("decision_oj_reference", DECISION_OJ_REFERENCE_RE, normalize_oj_reference),
-    ("decision_celex", CELEX_DECISION_RE, normalize_celex_match),
-]
+def instrument_before(text: str, start: int, *, window: int = 40) -> str:
+    """``decision``, ``directive``, ``regulation``, ``recommendation`` or ``""``:
+    the nearest such word before ``start``, within ``window`` characters and the
+    same sentence."""
+    before = text[max(0, start - window):start]
+    words = list(_INSTRUMENT_RE.finditer(before))
+    if not words:
+        return ""
+    last = words[-1]
+    if re.search(r"[.;:]\s", before[last.end():]):
+        return ""
+    return _INSTRUMENT_WORDS[last.group(1).lower()]
 
 
 def find_commission_references(text: str, *, context_chars: int = 250) -> list[dict[str, Any]]:
     """Every candidate Commission reference in ``text``, one dict per hit.
 
     Keys: ``reference_type``, ``matched_text``, ``reference_normalized``,
-    ``start_char``, ``end_char``, ``commission_nearby``, ``decision_nearby``,
-    ``commission_and_decision_nearby`` (whether those words occur within
-    ``context_chars`` of the hit) and ``context`` (that window, whitespace
-    collapsed). Output is identical to ``scan_text`` in 03_matching/01.
+    ``reference_candidate``, ``reference_key``, ``reference_key_suffix``,
+    ``case_prefix``, ``case_section``, ``case_suffix``, ``ocr_prefix``,
+    ``list_continuation``, ``instrument``, ``start_char``, ``end_char``,
+    ``commission_nearby``, ``decision_nearby``, ``commission_and_decision_nearby``
+    and ``context`` (the window of ``context_chars`` on each side, whitespace
+    collapsed).
     """
+    found: list[tuple[str, int, int, dict[str, Any], bool]] = []
+
+    for match in _CASE_RE.finditer(text):
+        parts = case_reference_parts(match)
+        if parts is None:
+            continue
+        found.append(("decision_case_number", match.start(), match.end(), parts, False))
+        position = match.end()
+        while True:
+            following = _LIST_NEXT_RE.match(text, position)
+            if not following:
+                break
+            item = _list_parts(parts, following.group("number"), following.group("suffix"))
+            found.append(("decision_case_number", following.start("number"), following.end(), item, True))
+            position = following.end()
+
+    for match in DECISION_OJ_REFERENCE_RE.finditer(text):
+        normalized = f"{match.group('part1')}/{match.group('part2')}/{match.group('suffix').upper()}"
+        found.append(("decision_oj_reference", match.start(), match.end(), {
+            "reference_normalized": normalized, "reference_candidate": normalized,
+            "reference_key": normalized, "reference_key_suffix": "",
+        }, False))
+
+    for match in CELEX_DECISION_RE.finditer(text):
+        normalized = f"3{match.group('year')}D{match.group('number')}"
+        found.append(("decision_celex", match.start(), match.end(), {
+            "reference_normalized": normalized, "reference_candidate": normalized,
+            "reference_key": normalized, "reference_key_suffix": "",
+        }, False))
+
     hits: list[dict[str, Any]] = []
-    for reference_type, pattern, normalizer in REFERENCE_FAMILIES:
-        for match in pattern.finditer(text):
-            left = max(0, match.start() - context_chars)
-            right = min(len(text), match.end() + context_chars)
-            context = text[left:right]
-            commission = bool(_COMMISSION_WORD_RE.search(context))
-            decision = bool(_DECISION_WORD_RE.search(context))
-            hits.append({
-                "reference_type": reference_type,
-                "matched_text": match.group(0),
-                "reference_normalized": normalizer(match),
-                "start_char": int(match.start()),
-                "end_char": int(match.end()),
-                "commission_nearby": commission,
-                "decision_nearby": decision,
-                "commission_and_decision_nearby": commission and decision,
-                "context": re.sub(r"\s+", " ", context).strip(),
-            })
+    for reference_type, start, end, parts, from_list in found:
+        left = max(0, start - context_chars)
+        right = min(len(text), end + context_chars)
+        context = text[left:right]
+        commission = bool(_COMMISSION_WORD_RE.search(context))
+        decision = bool(_DECISION_WORD_RE.search(context))
+        hits.append({
+            "reference_type": reference_type,
+            "matched_text": text[start:end],
+            "reference_normalized": parts["reference_normalized"],
+            "reference_candidate": parts["reference_candidate"],
+            "reference_key": parts["reference_key"],
+            "reference_key_suffix": parts["reference_key_suffix"],
+            "case_prefix": parts.get("case_prefix", ""),
+            "case_section": parts.get("case_section", ""),
+            "case_suffix": parts.get("case_suffix", ""),
+            "ocr_prefix": bool(parts.get("ocr_prefix", False)),
+            "list_continuation": from_list,
+            "instrument": instrument_before(text, start) if reference_type == "decision_oj_reference" else "decision",
+            "start_char": int(start),
+            "end_char": int(end),
+            "commission_nearby": commission,
+            "decision_nearby": decision,
+            "commission_and_decision_nearby": commission and decision,
+            "context": re.sub(r"\s+", " ", context).strip(),
+        })
     return hits
+
+
+# Earlier names, kept for code that imports them.
+COMMISSION_CASE_RE = _CASE_RE
+REFERENCE_FAMILIES = [
+    ("decision_case_number", _CASE_RE, None),
+    ("decision_oj_reference", DECISION_OJ_REFERENCE_RE, None),
+    ("decision_celex", CELEX_DECISION_RE, None),
+]
 
 
 # ==========================================================================
@@ -270,6 +420,25 @@ _PUBLISHED_RE = re.compile(
 )
 _CELEX_PAIR_RE = re.compile(r"(?i)(?<![A-Z0-9])3((?:19|20)\d{2})D(\d{4})(?!\d)")
 _FORMAL_RE = re.compile(r"(?i)\bC\s*\(\s*((?:19|20)\d{2})\s*\)\s*(\d{1,6})(?!\d)")
+
+
+# A suffix after a case number in a table cell: "IV/33.133-A", "33133B", "ex-33133B".
+_CASE_SUFFIX_RE = re.compile(
+    r"(?i)(?<![A-Z0-9])(?:(?:IV|COMP|AT)\s*[/.\-]\s*(?:[A-Z](?:\s*-\s*)?\d?\s*/\s*)?|ex\s*-\s*)?"
+    r"(\d{1,2}[.,]?\d{3}|\d{2,6})(?:\s*[-‐‑‒–—−]\s*|)(?-i:([A-H]))(?![A-Za-z0-9+])"
+)
+
+
+def case_suffix_keys(value: Any) -> set[str]:
+    """Case numbers with their suffix as ``"33133-A"``: from ``IV/33.133-A``,
+    ``IV/33.133 – A``, ``33133B`` or ``ex-33133B``. Empty if no suffix."""
+    out: set[str] = set()
+    for part in split_aliases(value):
+        for match in _CASE_SUFFIX_RE.finditer(part):
+            digits = re.sub(r"\D", "", match.group(1)).lstrip("0")
+            if len(digits) >= 2:
+                out.add(f"{digits}-{match.group(2).upper()}")
+    return out
 
 
 def published_pairs(value: Any) -> set[tuple[int, int]]:
@@ -322,12 +491,14 @@ def keys_for_value(value: Any, *, is_case_number: bool = False) -> set[tuple[str
 
     ``("case", "26760")`` for case numbers (bare numbers count only when
     ``is_case_number=True``, i.e. for case-number columns and for regex hits
-    of type ``decision_case_number``), plus everything from ``decision_keys``.
+    of type ``decision_case_number``) and ``("case_suffix", "33133-A")`` where
+    a suffix is given, plus everything from ``decision_keys``.
     Same as ``keys_for_field`` in 03_matching/03.
     """
     out = decision_keys(value)
     if is_case_number:
         out.update(("case", key) for key in case_keys(value, allow_bare=True))
+        out.update(("case_suffix", key) for key in case_suffix_keys(value))
     return out
 
 
@@ -473,3 +644,28 @@ assert published_pairs("3855/91/ECSC") == {(1991, 3855)}
 assert celex_pairs("31997D0404") == {(1997, 404)}
 assert formal_pairs("C(2002) 5087 final") == {(2002, 5087)}
 assert oj_reference_to_celex("82/301/EEC") == "31982D0301"
+
+# Section 1: one check per kind of text the patterns are meant to handle.
+def _levels(text: str) -> list[tuple[str, str, str, str]]:
+    return [(h["reference_normalized"], h["reference_candidate"], h["reference_key"], h["reference_key_suffix"])
+            for h in find_commission_references(text) if h["reference_type"] == "decision_case_number"]
+
+assert _levels("Case IV/33.133-A (Soda-ash)") == [("IV/33.133-A", "IV/33.133-A", "33133", "33133-A")]
+assert _levels("Case IV/33.133A") == [("IV/33.133-A", "IV/33.133-A", "33133", "33133-A")]
+assert _levels("IV/33.133 \u2013 B: Soda-ash") == [("IV/33.133-B", "IV/33.133-B", "33133", "33133-B")]
+assert _levels("COMP/E-3/34.117") == [("COMP/E-3/34.117", "COMP/34.117", "34117", "")]
+assert _levels("!V | 33.133") == [("IV/33.133", "IV/33.133", "33133", "")]
+assert _levels("IV / 33 . 133") == _levels("IV/33,133") == [("IV/33.133", "IV/33.133", "33133", "")]
+assert _levels("IV/F-1/36.756")[0][1:3] == ("IV/36.756", "36756")
+assert _levels("IV/35.691/E-4: Pre-insulated pipes")[0][1] == "IV/35.691"
+assert [c for _, c, _, _ in _levels("Cases IV/31.370 and 31.446")] == ["IV/31.370", "IV/31.446"]
+assert _levels("in Case IV/33.133.") == [("IV/33.133", "IV/33.133", "33133", "")]
+assert _levels("Case COMP/AT.39595 \u2013 A++")[0][1:] == ("AT.39595", "39595", "")
+assert _levels("Case AT.39686 \u2013 Cephalon")[0][3] == ""
+assert _levels("in Case COMP/33.133. 38 On 4 May")[0][1] == "COMP/33.133"
+assert _levels("Annex IV.\n71 In the third place") == _levels("Appendices IV.24 and V.34") == []
+assert _levels("priced at 12.500 EUR") == _levels("paragraphs 33 and 34") == _levels("COMP/M.1524") == []
+assert _levels("ECDC/CA/IV/2010/RMU") == _levels("Case VII/AMA/IV/93") == []
+assert [h["instrument"] for h in find_commission_references("Council Directive 2006/112/EC and Commission Decision 98/531/EC")] == ["directive", "decision"]
+assert case_suffix_keys("IV/33.133-A") == case_suffix_keys("ex-33133A/CARBONATE") == {"33133-A"}
+assert case_suffix_keys("AT.39686 \u2013 Cephalon") == set()
