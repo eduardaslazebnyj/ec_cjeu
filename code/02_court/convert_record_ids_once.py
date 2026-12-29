@@ -14,7 +14,10 @@ Run it once, from the project folder, before re-running 02_court/04:
     python code/02_court/convert_record_ids_once.py
 
 Which ids occur more than once is read from the current
-output/court_infocuria/court_clean_file_manifest.xlsx (written by the old 02_court/04).
+output/court_infocuria/court_clean_file_manifest.xlsx. That file may have been written
+by the old 02_court/04 (ids with row numbers) or, if 02_court/04 has already been re-run,
+by the new one (ids without row numbers, except those that occur more than once); both
+are handled.
 Each log is copied to <name>.before_id_change first. Ids that are already in the new form
 are left alone, so running the script twice changes nothing. Delete the script and the
 copies once the re-run has worked.
@@ -44,19 +47,28 @@ def old_ids_in(path: Path) -> list[str]:
     return [str(r.get("record_id", "")) for r in read_jsonl(path)] if path.exists() else []
 
 
-# How often each id occurs without its row number, among the documents of the last run.
+# The ids of the last run of 02_court/04.
 if MANIFEST.exists():
-    all_old_ids = read_table(MANIFEST, required_columns={"record_id"})["record_id"].tolist()
+    all_old_ids = read_table(MANIFEST, required_columns={"record_id"})["record_id"].astype(str).tolist()
 else:
     all_old_ids = old_ids_in(TEXT_LOG)
-base_counts = Counter(m.group("base") for i in set(all_old_ids) if (m := OLD_ID.match(i)))
+manifest_ids = set(all_old_ids)
+# Old format: (nearly) every id carries a row number. New format: only repeated ids do.
+manifest_is_old = sum(bool(OLD_ID.match(i)) for i in manifest_ids) > len(manifest_ids) / 2
+base_counts = Counter(m.group("base") for i in manifest_ids if (m := OLD_ID.match(i)))
 
 
 def new_id(old: str) -> str:
     m = OLD_ID.match(old)
-    if m and base_counts.get(m.group("base"), 0) == 1:
-        return m.group("base")
-    return old  # repeated ids keep their row number; ids already converted stay as they are
+    if not m:
+        return old  # already in the new form
+    if manifest_is_old:
+        # Shorten the ids whose base occurs once among the documents.
+        return m.group("base") if base_counts.get(m.group("base"), 0) == 1 else old
+    # The manifest already has the new ids: shorten wherever the short id exists there.
+    if old in manifest_ids:
+        return old
+    return m.group("base") if m.group("base") in manifest_ids else old
 
 
 def rewrite(path: Path, convert) -> None:
@@ -93,8 +105,8 @@ def convert_classification_record(record: dict) -> None:
     record["document_group_id"] = hashlib.sha1(rid.encode("utf-8")).hexdigest()[:16]
 
 
-print(f"Documents in the last run: {len(set(all_old_ids)):,}; "
-      f"ids occurring more than once: {sum(1 for n in base_counts.values() if n > 1):,}")
+print(f"Documents in the last run: {len(manifest_ids):,} ({'old' if manifest_is_old else 'new'} id format); "
+      f"ids occurring more than once: {sum(1 for n in base_counts.values() if n > 1) if manifest_is_old else len(base_counts):,}")
 rewrite(TEXT_LOG, convert_text_record)
 rewrite(CLASSIFICATION_LOG, convert_classification_record)
-print("Done. Now re-run 02_court/04, then 03_matching/01–03.")
+print("Done. Now re-run 02_court/04 (if not done yet), then 03_matching/01–03.")

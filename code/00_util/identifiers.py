@@ -184,16 +184,29 @@ CELEX_DECISION_RE = re.compile(
 
 # The kind of act a published reference names, from the nearest word before it
 # (within 40 characters and the same sentence): "Directive 2006/112/EC" is a
-# directive, "Commission Decision 98/531/EC" a decision.
+# directive, "Commission Decision 98/531/EC" a decision. Singular and plural
+# forms are both listed ("Richtlinien 2001/24/EG, 2002/47/EG").
 _INSTRUMENT_WORDS = {
     "decision": "decision", "entscheidung": "decision", "beschluss": "decision", "décision": "decision",
     "beschikking": "decision", "decisión": "decision", "decisione": "decision",
+    "decisions": "decision", "entscheidungen": "decision", "beschlüsse": "decision", "décisions": "decision",
+    "beschikkingen": "decision", "decisiones": "decision", "decisioni": "decision",
     "directive": "directive", "richtlinie": "directive", "richtlijn": "directive", "directiva": "directive",
     "direttiva": "directive",
+    "directives": "directive", "richtlinien": "directive", "richtlijnen": "directive", "directivas": "directive",
+    "direttive": "directive",
     "regulation": "regulation", "verordnung": "regulation", "règlement": "regulation", "verordening": "regulation",
     "reglamento": "regulation", "regolamento": "regulation",
+    "regulations": "regulation", "verordnungen": "regulation", "règlements": "regulation",
+    "verordeningen": "regulation", "reglamentos": "regulation", "regolamenti": "regulation",
     "recommendation": "recommendation", "empfehlung": "recommendation", "recommandation": "recommendation",
+    "recommendations": "recommendation", "empfehlungen": "recommendation", "recommandations": "recommendation",
 }
+# Between two items of a list of published references: a comma, "and" or "or"
+# in the languages of the Courts ("Directives 2001/24/EC, 2002/47/EC and 2013/36/EU").
+_OJ_LIST_GAP_RE = re.compile(
+    r"\s*(?:,|&|\b(?:and|und|et|en|y|e|or|oder|ou|o|of)\b)\s*(?:\b(?:and|und|et|en|y|e|or|oder|ou|o|of)\b\s*)?",
+    re.IGNORECASE)
 _INSTRUMENT_RE = re.compile(r"(?i)\b(" + "|".join(sorted(_INSTRUMENT_WORDS, key=len, reverse=True)) + r")\b")
 NON_DECISION_INSTRUMENTS = {"directive", "regulation", "recommendation"}
 
@@ -320,12 +333,19 @@ def find_commission_references(text: str, *, context_chars: int = 250) -> list[d
             found.append(("decision_case_number", following.start("number"), following.end(), item, True))
             position = following.end()
 
+    # An item of a list of published references takes the instrument of the
+    # item before it: in "Directives 2001/24/EC, 2002/47/EC and 2013/36/EU" all
+    # three are directives, even where the word is further back than the window.
+    previous_end, previous_instrument = None, ""
     for match in DECISION_OJ_REFERENCE_RE.finditer(text):
         normalized = f"{match.group('part1')}/{match.group('part2')}/{match.group('suffix').upper()}"
+        in_list = previous_end is not None and bool(_OJ_LIST_GAP_RE.fullmatch(text, previous_end, match.start()))
+        instrument = previous_instrument if in_list and previous_instrument else instrument_before(text, match.start())
         found.append(("decision_oj_reference", match.start(), match.end(), {
             "reference_normalized": normalized, "reference_candidate": normalized,
-            "reference_key": normalized, "reference_key_suffix": "",
+            "reference_key": normalized, "reference_key_suffix": "", "instrument": instrument,
         }, False))
+        previous_end, previous_instrument = match.end(), instrument
 
     for match in CELEX_DECISION_RE.finditer(text):
         normalized = f"3{match.group('year')}D{match.group('number')}"
@@ -353,7 +373,7 @@ def find_commission_references(text: str, *, context_chars: int = 250) -> list[d
             "case_suffix": parts.get("case_suffix", ""),
             "ocr_prefix": bool(parts.get("ocr_prefix", False)),
             "list_continuation": from_list,
-            "instrument": instrument_before(text, start) if reference_type == "decision_oj_reference" else "decision",
+            "instrument": parts.get("instrument", "") if reference_type == "decision_oj_reference" else "decision",
             "start_char": int(start),
             "end_char": int(end),
             "commission_nearby": commission,
@@ -667,5 +687,11 @@ assert _levels("Annex IV.\n71 In the third place") == _levels("Appendices IV.24 
 assert _levels("priced at 12.500 EUR") == _levels("paragraphs 33 and 34") == _levels("COMP/M.1524") == []
 assert _levels("ECDC/CA/IV/2010/RMU") == _levels("Case VII/AMA/IV/93") == []
 assert [h["instrument"] for h in find_commission_references("Council Directive 2006/112/EC and Commission Decision 98/531/EC")] == ["directive", "decision"]
+_instruments = lambda t: [h["instrument"] for h in find_commission_references(t) if h["reference_type"] == "decision_oj_reference"]
+assert _instruments("zur Änderung der Richtlinie 82/891/EWG des Rates, der Richtlinien 2001/24/EG, 2002/47/EG, "
+                    "2004/25/EG, 2005/56/EG, 2007/36/EG, 2011/35/EU, 2012/30/EU und 2013/36/EU sowie") == ["directive"] * 9
+assert _instruments("Commission Decisions 98/1/EC and 98/2/EC") == ["decision", "decision"]
+assert _instruments("Directive 2002/47/EC and Commission Decision 98/531/EC") == ["directive", "decision"]
+assert _instruments("Decision 2001/462/EC (OJ 2001 L 162, p. 21), and 2001/463/EC") == ["decision", ""]
 assert case_suffix_keys("IV/33.133-A") == case_suffix_keys("ex-33133A/CARBONATE") == {"33133-A"}
 assert case_suffix_keys("AT.39686 \u2013 Cephalon") == set()
