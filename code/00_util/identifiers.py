@@ -117,6 +117,8 @@ def expand_year(year: int | str, *, pivot: int = 50) -> int:
 #   a title after a dash, read as a suffix              AT.39686 – Cephalon, A++
 
 _DASH = "\\-‐‑‒–—−\x96\x97"
+# Middle dots used as the decimal point in old typesetting and OCR: IV/28·851.
+_MIDDOT = "·∙⋅"
 _CASE_RE = re.compile(
     rf"""
     (?<![A-Za-z0-9])
@@ -129,14 +131,14 @@ _CASE_RE = re.compile(
        |(?P<oldsec>[A-Z])\s*[{_DASH}]\s*(?=\d))           # old form IV/A-00061
     ?
     (?P<number>
-        \d{{1,2}}\s*\.\s*\d{{3,5}}(?:\.\d{{1,3}})?     # 33.133, 26.760.1 (not "33.133. 38", a paragraph number)
+        \d{{1,2}}\s*[.{_MIDDOT}]\s*\d{{3,5}}(?:[.{_MIDDOT}]\d{{1,3}})?   # 33.133, 28·851, 26.760.1 (not "33.133. 38")
       | \d{{1,2}},\d{{3}}(?!\d)                       # 33,133
       | \d{{1,2}}\s+\d{{3,5}}(?!\d)                   # 26 760 (break inside the number)
       | \d{{2,6}}                                     # 33133, 61
     )
     (?:(?:\s*[{_DASH}]\s*|)(?-i:(?P<suffix>[A-H]))(?![A-Za-z0-9+]|[{_DASH}]\d))?   # suffix -A, A
     (?:\s*/\s*(?P<trail>[A-Z][{_DASH}]?\d)(?![A-Za-z0-9/])|(?P<glued>[A-Z][{_DASH}]\d)(?![A-Za-z0-9/]))?   # trailing /E-4 or E-4
-    (?![A-Za-z0-9]|\.\d)
+    (?![A-Za-z0-9]|[.{_MIDDOT}]\d)
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -147,9 +149,9 @@ _CASE_RE = re.compile(
 _LIST_NEXT_RE = re.compile(
     rf"""
     \s*(?:,|;|&|\band\b|\bet\b|\bund\b|\ben\b|\by\b|\be\b)\s*
-    (?P<number>\d{{2}}\s*[.,]\s*\d{{3}})
+    (?P<number>\d{{2}}\s*[.,{_MIDDOT}]\s*\d{{3}})
     (?:(?:\s*[{_DASH}]\s*|)(?-i:(?P<suffix>[A-H]))(?![A-Za-z0-9+]|[{_DASH}]\d))?
-    (?![A-Za-z0-9]|\.\d)
+    (?![A-Za-z0-9]|[.{_MIDDOT}]\d)
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -216,8 +218,9 @@ _PREFIX_FORM = {"IV": "IV/", "COMP": "COMP/", "AT": "AT."}
 
 
 def _clean_number(raw: str) -> str:
-    """``33 . 133`` -> ``33.133``; ``33,133`` -> ``33.133``; ``26 760`` -> ``26760``."""
+    """``33 . 133`` -> ``33.133``; ``33,133`` and ``28·851`` -> ``33.133``, ``28.851``; ``26 760`` -> ``26760``."""
     number = re.sub(r"\s+", "", raw).replace(",", ".")
+    number = re.sub(f"[{_MIDDOT}]", ".", number)
     return number
 
 
@@ -676,6 +679,7 @@ assert _levels("IV/33.133 \u2013 B: Soda-ash") == [("IV/33.133-B", "IV/33.133-B"
 assert _levels("COMP/E-3/34.117") == [("COMP/E-3/34.117", "COMP/34.117", "34117", "")]
 assert _levels("!V | 33.133") == [("IV/33.133", "IV/33.133", "33133", "")]
 assert _levels("IV / 33 . 133") == _levels("IV/33,133") == [("IV/33.133", "IV/33.133", "33133", "")]
+assert _levels("Decision No IV/28·851-General Motors Continental") == [("IV/28.851", "IV/28.851", "28851", "")]
 assert _levels("IV/F-1/36.756")[0][1:3] == ("IV/36.756", "36756")
 assert _levels("IV/35.691/E-4: Pre-insulated pipes")[0][1] == "IV/35.691"
 assert [c for _, c, _, _ in _levels("Cases IV/31.370 and 31.446")] == ["IV/31.370", "IV/31.446"]
