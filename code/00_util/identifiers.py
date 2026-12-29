@@ -134,6 +134,7 @@ _CASE_RE = re.compile(
         \d{{1,2}}\s*[.{_MIDDOT}]\s*\d{{3,5}}(?:[.{_MIDDOT}]\d{{1,3}})?   # 33.133, 28·851, 26.760.1 (not "33.133. 38")
       | \d{{1,2}},\d{{3}}(?!\d)                       # 33,133
       | \d{{1,2}}\s+\d{{3,5}}(?!\d)                   # 26 760 (break inside the number)
+      | \d{{2}}\s*[/{_DASH}]\s*\d{{3}}(?!\d)           # 31-741, 33/133 (hyphen or slash for the dot)
       | \d{{2,6}}                                     # 33133, 61
     )
     (?:(?:\s*[{_DASH}]\s*|)(?-i:(?P<suffix>[A-H]))(?![A-Za-z0-9+]|[{_DASH}]\d))?   # suffix -A, A
@@ -217,10 +218,17 @@ _DECISION_WORD_RE = re.compile(r"\bDecision\b", re.IGNORECASE)
 _PREFIX_FORM = {"IV": "IV/", "COMP": "COMP/", "AT": "AT."}
 
 
+# Two digits, a hyphen or slash, three digits: the dot of a case number written otherwise (IV/31-741, IV/33/133).
+_JOINED_NUMBER_RE = re.compile(rf"\d{{2}}\s*[/{_DASH}]\s*\d{{3}}")
+
+
 def _clean_number(raw: str) -> str:
-    """``33 . 133`` -> ``33.133``; ``33,133`` and ``28·851`` -> ``33.133``, ``28.851``; ``26 760`` -> ``26760``."""
+    """``33 . 133`` -> ``33.133``; ``33,133``, ``28·851``, ``31-741`` and ``33/133`` -> ``33.133``, ``28.851``,
+    ``31.741``, ``33.133``; ``26 760`` -> ``26760``."""
     number = re.sub(r"\s+", "", raw).replace(",", ".")
     number = re.sub(f"[{_MIDDOT}]", ".", number)
+    if _JOINED_NUMBER_RE.fullmatch(number):
+        number = re.sub(f"[/{_DASH}]", ".", number)
     return number
 
 
@@ -235,7 +243,9 @@ def case_reference_parts(match: re.Match) -> dict[str, Any] | None:
     prefix = "IV" if ocr else match.group("prefix").upper()
     number = _clean_number(match.group("number"))
     digits = re.sub(r"\D", "", number).lstrip("0")
-    dotted = "." in number
+    # A hyphen or slash in place of the dot counts as the number itself, not as the stronger
+    # evidence of a dot: OCR forms and OCR separators still require a real dot.
+    dotted = "." in number and not _JOINED_NUMBER_RE.fullmatch(re.sub(r"\s+", "", match.group("number")))
     sep = raw_sep.strip()
 
     if len(digits) < 2:
@@ -680,6 +690,11 @@ assert _levels("COMP/E-3/34.117") == [("COMP/E-3/34.117", "COMP/34.117", "34117"
 assert _levels("!V | 33.133") == [("IV/33.133", "IV/33.133", "33133", "")]
 assert _levels("IV / 33 . 133") == _levels("IV/33,133") == [("IV/33.133", "IV/33.133", "33133", "")]
 assert _levels("Decision No IV/28·851-General Motors Continental") == [("IV/28.851", "IV/28.851", "28851", "")]
+assert _levels("Case IV/31-741 Sandoz") == [("IV/31.741", "IV/31.741", "31741", "")]
+assert _levels("IV/33/133-B: Soda ash") == [("IV/33.133-B", "IV/33.133-B", "33133", "33133-B")]
+assert _levels("IV/37-614/F3, into") [0][1] == "IV/37.614"
+assert _levels("COMP/F-2/36/693 – Volkswagen")[0][1:3] == ("COMP/36.693", "36693")
+assert _levels("COMP 19/2004") == _levels("!V 31-741") == []
 assert _levels("IV/F-1/36.756")[0][1:3] == ("IV/36.756", "36756")
 assert _levels("IV/35.691/E-4: Pre-insulated pipes")[0][1] == "IV/35.691"
 assert [c for _, c, _, _ in _levels("Cases IV/31.370 and 31.446")] == ["IV/31.370", "IV/31.446"]
