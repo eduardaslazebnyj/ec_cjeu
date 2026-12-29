@@ -103,12 +103,14 @@ async def call_vllm(
     user: str,
     max_tokens: int,
     json_schema: dict[str, Any] | None = None,
+    compact_json: bool = False,
 ) -> dict[str, Any]:
     """Send one chat request; return the reply text and metadata.
 
     Returns ``{"content", "finish_reason", "max_tokens", "usage"}``. A
     ``finish_reason`` of ``"length"`` means the reply was cut off at
-    ``max_tokens``. Raises on HTTP errors and on empty replies.
+    ``max_tokens``. ``compact_json`` asks vLLM for JSON without whitespace
+    between tokens. Raises on HTTP errors and on empty replies.
     """
     payload: dict[str, Any] = {
         "model": config.model,
@@ -121,6 +123,9 @@ async def call_vllm(
     }
     if json_schema is not None:
         payload["structured_outputs"] = {"json": json_schema}
+        if compact_json:
+            # No whitespace between JSON tokens: a reply cannot fill up with line breaks.
+            payload["structured_outputs"]["disable_any_whitespace"] = True
 
     response = await client.post(
         config.chat_url, json=payload, headers={"Authorization": f"Bearer {config.api_key}"}
