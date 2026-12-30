@@ -8,7 +8,8 @@ Folder layout of the ec_cjeu repository, and helpers for paths inside it.
     │   ├── 01_commission/                        Commission decisions
     │   ├── 02_court/                             InfoCuria proceedings and documents
     │   ├── 03_matching/                          Court -> Commission links
-    │   └── 04_citation_network/                  appeal chains, citation roles
+    │   ├── 04_analysis/                          figures for the paper
+    │   └── 05_citation_network/                  citations among court cases and decisions
     ├── input/                      INPUT         hand-made or external inputs, read only
     ├── data/                       DATA          (gitignored) large files
     │   ├── raw/<source>/           RAW           downloads as retrieved
@@ -51,7 +52,7 @@ __all__ = [
     "PROJECT_ROOT", "CODE", "UTIL", "INPUT", "DATA", "RAW", "PROCESSED",
     "LOGS", "OUTPUT", "ANALYSIS", "SOURCES", "SourceDirs", "source_dirs",
     "COM_LEGACY", "COM_DBCOMP", "COM_REGISTRY", "COM_MANUAL", "FINAL_MANIFEST",
-    "COURT_INFOCURIA", "COURT_REGEX", "find_project_root", "repo_path",
+    "COURT_INFOCURIA", "COURT_REGEX", "CITATION_NETWORK", "find_project_root", "repo_path",
     "resolve_repo_path", "safe_filename", "text_path_for", "describe_layout",
 ]
 
@@ -73,6 +74,7 @@ SOURCES = {
     "final_manifest": "Combined Commission manifest (01_commission 11-14)",
     "court_infocuria": "InfoCuria proceedings and documents (02_court 01-04)",
     "court_regex": "Commission references in Court documents (03_matching 01-04)",
+    "citation_network": "Citations among court cases and Commission decisions (05_citation_network 01-06)",
 }
 
 
@@ -142,6 +144,7 @@ COM_MANUAL = source_dirs("com_manual")
 FINAL_MANIFEST = source_dirs("final_manifest")
 COURT_INFOCURIA = source_dirs("court_infocuria")
 COURT_REGEX = source_dirs("court_regex")
+CITATION_NETWORK = source_dirs("citation_network")
 
 
 def repo_path(path: Path | str) -> str:

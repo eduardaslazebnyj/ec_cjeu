@@ -6,3 +6,7 @@ logs/
 
 # Large generated Excel file
 /output/court_regex/court_judgement_regex.xlsx
+
+# Citation network (05_citation_network): kept out of the repository
+/output/citation_network/
+/analysis/citation_network/

@@ -42,6 +42,10 @@ Court case numbers
 number, year and suffix and builds the sortable key
 ``1996/0041/T/R/`` used in 02_court. ``docket_keys`` extracts comparable
 docket strings (``C-6/72``) from free text such as the CGS2004 workbook.
+``find_court_references(text)`` finds court case numbers in court and
+Commission documents (05_citation_network; Section 3): prefixed numbers
+(``C-12/85``, ``T-201/04 P``) and, after a word for "case", unprefixed ones
+(``Case 12/85``), with further numbers of a list.
 
 Two-digit years
 ---------------
@@ -64,6 +68,7 @@ __all__ = [
     "decision_keys", "keys_for_value", "oj_reference_to_celex",
     "normalize_celex", "complete_celex", "parse_court_case_number",
     "court_internal_key", "normalize_court_suffix", "docket_keys",
+    "COURT_REFERENCE_TYPES", "court_case_reference", "find_court_references",
 ]
 
 DASHES = "‐‑‒–—−\x96\x97"   # \x96/\x97: Windows dashes left by a wrong text decoding
@@ -663,6 +668,131 @@ def docket_keys(value: Any, *, replacements: dict[str, str] | None = None) -> se
     return out
 
 
+# ==========================================================================
+# 3. Finding court case numbers in text (05_citation_network/01 and 03)
+# ==========================================================================
+#
+# Two forms are recognised:
+#
+#   prefixed     C-12/85, T-201/04, F-45/10, C-123/21 P,      normalised to C-12/85, C-123/21 P
+#                T 201/04, C.12/85, T-55/19 P-DEP
+#   unprefixed   Case 12/85, Joined Cases 6/64 and 8/64,      normalised to 12/85
+#                affaire 12/85, Rechtssache 12/85
+#
+# An unprefixed number is taken only after a word for "case" (English, French,
+# German, Dutch, Italian, Spanish), so that dates and fractions are not read as
+# cases. Further numbers of a list are read after either form ("Cases C-22/10
+# and 23/10", "Joined Cases 56/64 and 58/64"); in a list after a prefixed
+# number they take its prefix. The number and the year must be separated by a
+# slash, dot or hyphen. The court decides the prefix for an unprefixed number
+# only when it is matched (05_citation_network/05): C before 1989, when no
+# General Court existed.
+
+_COURT_SUFFIX = r"(?:P\s*[-‐‑‒–—]?\s*DEP|PPU|RENV|REV|INTP|DEP|RX|OP|EXT|P|R)"
+_COURT_PREFIXED_RE = re.compile(
+    rf"""
+    (?<![A-Za-z0-9/])
+    (?P<prefix>[CTF])
+    \s*[-‐‑‒–—./]?\s*
+    (?P<number>\d{{1,4}})
+    \s*[/.\-‐‑‒–—]\s*
+    (?P<year>\d{{2}})
+    (?:\s+(?P<suffix>{_COURT_SUFFIX}))?
+    (?![A-Za-z0-9/]|\.\d)
+    """,
+    re.VERBOSE,
+)
+_COURT_CASE_WORDS = (r"(?:joined\s+)?cases?|affaires?(?:\s+jointes)?|(?:verbundenen?\s+)?rechtssachen?"
+                     r"|zaken|zaak|cause|causa|asuntos?")
+_COURT_UNPREFIXED_RE = re.compile(
+    rf"""
+    (?P<cue>\b(?:{_COURT_CASE_WORDS})\s+(?:nos?\.?\s*|n[°º]\s*)?)
+    (?P<number>\d{{1,4}})
+    \s*[/.\-‐‑‒–—]\s*
+    (?P<year>\d{{2}})
+    (?:\s+(?P<suffix>{_COURT_SUFFIX}))?
+    (?![A-Za-z0-9/])
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# A further item of a list: ", 58/64", "and 58/64", "et C-58/64", "to 25/10".
+_COURT_LIST_NEXT_RE = re.compile(
+    rf"""
+    \s*(?:,|;|\band\b|\bet\b|\bund\b|\ben\b|\be\b|\by\b|\bto\b|\bà\b|\bbis\b)\s*
+    (?:(?P<prefix>[CTF])\s*[-‐‑‒–—]\s*)?
+    (?P<number>\d{{1,4}})
+    \s*/\s*
+    (?P<year>\d{{2}})
+    (?:\s+(?P<suffix>{_COURT_SUFFIX}))?
+    (?![A-Za-z0-9/])
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+COURT_REFERENCE_TYPES = ("court_case_number_prefixed", "court_case_number_legacy_unprefixed")
+
+
+def court_case_reference(prefix: str, number: str, year: str, suffix: str = "") -> str:
+    """The standard form of a court case number: ``C-12/85``, ``C-123/21 P``, ``12/85``."""
+    reference = f"{int(number)}/{year}"
+    if prefix:
+        reference = f"{prefix.upper()}-{reference}"
+    suffix = normalize_court_suffix(suffix)
+    return f"{reference} {suffix}" if suffix else reference
+
+
+def find_court_references(text: str, *, context_chars: int = 250) -> list[dict[str, Any]]:
+    """Every candidate court case number in ``text``, one dict per hit.
+
+    Keys: ``reference_type`` (``court_case_number_prefixed`` or
+    ``court_case_number_legacy_unprefixed``), ``matched_text``,
+    ``reference_normalized`` (``C-12/85``, ``C-123/21 P``, ``12/85``),
+    ``court_prefix``, ``court_number``, ``court_year``, ``court_suffix``,
+    ``list_continuation``, ``start_char``, ``end_char`` and ``context``.
+    """
+    found: dict[int, tuple[str, int, int, str, str, str, str, bool]] = {}
+
+    def follow_list(position: int, prefix: str) -> None:
+        while True:
+            item = _COURT_LIST_NEXT_RE.match(text, position)
+            if not item:
+                return
+            item_prefix = (item.group("prefix") or prefix).upper()
+            kind = COURT_REFERENCE_TYPES[0] if item_prefix else COURT_REFERENCE_TYPES[1]
+            start = item.start("prefix") if item.group("prefix") else item.start("number")
+            found.setdefault(start, (kind, start, item.end(), item_prefix, item.group("number"),
+                                     item.group("year"), item.group("suffix") or "", True))
+            position = item.end()
+
+    for match in _COURT_PREFIXED_RE.finditer(text):
+        prefix = match.group("prefix").upper()
+        found[match.start()] = (COURT_REFERENCE_TYPES[0], match.start(), match.end(), prefix,
+                                match.group("number"), match.group("year"), match.group("suffix") or "", False)
+        follow_list(match.end(), prefix)
+    for match in _COURT_UNPREFIXED_RE.finditer(text):
+        start = match.start("number")
+        found.setdefault(start, (COURT_REFERENCE_TYPES[1], start, match.end(), "",
+                                 match.group("number"), match.group("year"), match.group("suffix") or "", False))
+        follow_list(match.end(), "")
+
+    hits = []
+    for kind, start, end, prefix, number, year, suffix, from_list in sorted(found.values(), key=lambda v: v[1]):
+        left, right = max(0, start - context_chars), min(len(text), end + context_chars)
+        hits.append({
+            "reference_type": kind,
+            "matched_text": text[start:end],
+            "reference_normalized": court_case_reference(prefix, number, year, suffix),
+            "court_prefix": prefix,
+            "court_number": str(int(number)),
+            "court_year": year,
+            "court_suffix": normalize_court_suffix(suffix),
+            "list_continuation": from_list,
+            "start_char": int(start),
+            "end_char": int(end),
+            "context": re.sub(r"\s+", " ", text[left:right]).strip(),
+        })
+    return hits
+
+
 # Checks carried over from 03_matching/03; they run on import and fail loudly
 # if an edit changes how identifiers are read.
 assert case_keys("IV/37.614") == {"37614"}
@@ -714,3 +844,17 @@ assert _instruments("Directive 2002/47/EC and Commission Decision 98/531/EC") ==
 assert _instruments("Decision 2001/462/EC (OJ 2001 L 162, p. 21), and 2001/463/EC") == ["decision", ""]
 assert case_suffix_keys("IV/33.133-A") == case_suffix_keys("ex-33133A/CARBONATE") == {"33133-A"}
 assert case_suffix_keys("AT.39686 \u2013 Cephalon") == set()
+
+# Section 3: court case numbers.
+_courts = lambda t: [h["reference_normalized"] for h in find_court_references(t)]
+assert _courts("C-12/85") == _courts("C 12/85") == _courts("C.12/85") == ["C-12/85"]
+assert _courts("T 201/04") == ["T-201/04"] and _courts("F.45-10") == ["F-45/10"]
+assert _courts("Case C-123/21 P, para. 4") == ["C-123/21 P"] and _courts("T-55/19 P-DEP") == ["T-55/19 P-DEP"]
+assert _courts("Case 12/85") == _courts("affaire 12/85") == _courts("Rechtssache 12/85") == ["12/85"]
+assert _courts("Joined Cases 56/64 and 58/64") == ["56/64", "58/64"]
+assert _courts("Joined Cases Nos. 6/64") == ["6/64"]
+assert _courts("Cases C-22/10 and 23/10") == ["C-22/10", "C-23/10"]
+assert _courts("Cases T-68/04, T-69/04 and T-73/04") == ["T-68/04", "T-69/04", "T-73/04"]
+assert _courts("Regulation No 17/62") == _courts("on 12/85 pages") == _courts("C 12 85") == []
+assert _courts("COMP/C-1/37.451") == _courts("1/2003") == []
+assert [h["reference_type"] for h in find_court_references("Case 85/76 and Case T-41/96")] == list(COURT_REFERENCE_TYPES[::-1])
