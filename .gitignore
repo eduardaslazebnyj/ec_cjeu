@@ -11,3 +11,4 @@ logs/
 /analysis/citation_network/
 output/citation_network/court_case_regex_references.csv
 output/citation_network/commission_regex_occurrences.csv
+output/citation_network/court_case_regex_*
