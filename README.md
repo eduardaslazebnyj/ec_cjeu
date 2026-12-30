@@ -218,7 +218,7 @@ fragmented words). Texts that still fail are kept and marked `review`.
 | `01_court_decision_regex` | Finds candidate references to Commission decisions in the court texts: case numbers, published decision references and CELEX numbers. The patterns are deliberately broad and allow for spacing, punctuation and OCR errors |
 | `02_classify_relationship_direct_appeals` | A language model reads each court document with its candidate references and decides, for each, whether the proceeding directly challenges that decision; if not, it assigns a citation role |
 | `03_match_to_manifest` | Matches the references to the merge input and the decision list, treating all documents of one decision group as one decision. A direct challenge that matches several decisions is narrowed down in a fixed order: a decision adopted after the action was lodged is removed (date check); the adoption date of exactly one candidate in the passage around the reference decides; otherwise the model reads the judgment and chooses one or more candidates, quoting the passage that identifies them. Each challenge records its status and the step that settled it (`resolution_status`, `resolution_method`). Writes the links into both Commission tables and, per court procedure, into `court_decision_links` and `court_cases` |
-| `04_compare_cgs2004_to_manifest` | Compares the decisions and court links with the CGS list: completeness in both directions (retained, excluded by the scope rules, several candidate decisions, not found) and the direct challenges per decision and per link (precision, recall, specificity, accuracy, F1, with Wilson intervals). Decisions of one dossier adopted on the same day are told apart by their titles. Produces three summary tables (also as `.tex`), a crosswalk and a review queue. Measures the links before manual correction |
+| `04_compare_cgs2004_to_manifest` | Compares the decisions and court links with the CGS list, for decisions adopted up to 31 December 2003 (the end of the CGS list): completeness in both directions (retained, excluded by the scope rules, several candidate decisions, not found) and the direct challenges per decision and per link (precision, recall, specificity, accuracy, F1, with Wilson intervals). Decisions of one dossier adopted on the same day are told apart by their titles. Produces three summary tables (also as `.tex`), a crosswalk and a review queue. Measures the links before manual correction |
 | `05_project_cleaned_links` | First run: writes a correction file for the Commission side, `analysis/court_links_cleaning/commission_decisions_cleaned.xlsx`. After the links have been corrected there by hand, the second run carries the corrections over to the court side and writes `output/court_regex/court_manifest_matches_clean.xlsx`, with a list of the changes |
 
 ### 4. Figures — `code/04_analysis/`
@@ -231,8 +231,8 @@ fragmented words). Texts that still fail are kept and marked `review`.
 
 Citations among court cases and Commission decisions, built with the same methods as
 `03_matching`: regex, a language model run in parallel through vLLM with a resumable
-log, and matching. The notebooks are in the repository; their outputs and logs are
-not (`.gitignore`).
+log, and matching. The notebooks and their output tables are in the repository; the
+logs and the prepared extracts are not (`.gitignore`).
 
 | Notebook | What it does |
 |---|---|
@@ -280,7 +280,7 @@ model in the citation network (`document_extracts`). See
 | Decision-to-court links, corrected | `output/court_regex/court_manifest_matches_clean.xlsx` |
 | Comparison with the CGS list | `output/court_regex/court_manifest_matches_cgs2004.xlsx` and the `.tex` tables next to it (`cgs2004_coverage.tex`, `cgs2004_appeal_validation.tex`, `cgs2004_appeal_metrics.tex`) |
 | The figures | `analysis/figure_graphs/` |
-| The citation network | `output/citation_network/` (not in git) |
+| The citation network | `output/citation_network/` |
 | Downloaded files and extracted texts | `data/raw/<source>/`, `data/processed/<source>/text/` (not in git) |
 | What a notebook did on its last run | `logs/<source>/` (not in git), for example the model's choices among candidate decisions in `logs/court_regex/direct_appeal_match_resolution.jsonl` |
 
@@ -367,7 +367,7 @@ ec_cjeu/
 │   ├── final_manifest/       # Commission documents, merged and filtered decisions
 │   ├── court_infocuria/      # court cases, documents, appeals
 │   ├── court_regex/          # references, direct challenges, links, validation
-│   └── citation_network/     # not in git: citation network
+│   └── citation_network/     # citation network
 ├── data/                     # not in git: raw downloads and extracted text
 │   ├── raw/<source>/
 │   └── processed/<source>/
@@ -429,11 +429,11 @@ leaves `caseInitiationDate` and `caseType` empty for every case.
 
 ## Validation
 
-Up to 2004 the dataset is compared with the CGS list (`03_matching/04`): first which
+Up to the end of 2003, the last decision in the CGS list, the dataset is compared with the CGS list (`03_matching/04`): first which
 decisions both contain, then whether they link the same court cases to each decision.
 Disagreements are checked by hand against Curia and EUR-Lex, and precision and recall
 are computed from those hand-checked decisions. A hand-labelled sample of references
-from after 2004 checks the language-model classifications for the later period.
+from after 2003 checks the language-model classifications for the later period.
 
 The comparison uses the links as produced by the code, before manual correction, so
 that it measures the classification and matching themselves. With the CGS list as
