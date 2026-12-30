@@ -9,3 +9,5 @@ logs/
 
 # Citation network (05_citation_network): manual working files kept out of the repository
 /analysis/citation_network/
+output/citation_network/court_case_regex_references.csv
+output/citation_network/commission_regex_occurrences.csv
