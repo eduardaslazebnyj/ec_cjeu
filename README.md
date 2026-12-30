@@ -22,7 +22,12 @@ decisions. This repository therefore
    with the appeals between them (`code/02_court/`);
 3. finds the references to Commission decisions in the court documents, decides
    which are direct challenges and which are ordinary citations, and links each
-   court proceeding to the decision it challenges (`code/03_matching/`).
+   court proceeding to the decision it challenges (`code/03_matching/`);
+4. describes the result in figures for the Data Descriptor (`code/04_analysis/`).
+
+Separately, and not part of the released dataset, `code/05_citation_network/`
+builds a citation network of court cases and Commission decisions from the same
+documents.
 
 ```mermaid
 flowchart LR
@@ -43,6 +48,9 @@ flowchart LR
     LLM --> LINK[Decision-to-court<br/>links, 03]
     S --> LINK
     LINK --> V[Comparison with<br/>CGS2004, 04]
+    LINK --> CL[Manual correction<br/>of the links, 05]
+    CL --> FIG[Figures<br/>04_analysis]
+    V --> FIG
 ```
 
 **Status:** research code accompanying a Data Descriptor in preparation for
@@ -62,7 +70,8 @@ The released dataset will contain separate tables, each with a data dictionary, 
   Court, with joined cases grouped into proceedings;
 - **court-to-court appeals:** which case is an appeal against which;
 - **decision-to-court links:** which court proceedings directly challenge which
-  Commission decision;
+  Commission decision, with the step that established each link (a unique
+  identifier, a date rule or the language model) and any manual correction;
 - **citations:** other references to Commission decisions in court documents, with
   their role.
 
@@ -111,6 +120,12 @@ The released dataset will contain separate tables, each with a data dictionary, 
 - **Citation** — any other reference to a Commission decision in a court document.
   Citations are given a role: `legal_substantive`, `background_historical`,
   `procedural_evidentiary`, `remedy_fine_penalty` or `unclear`.
+- **Resolution** — a direct challenge identified only by a case number can match
+  several decisions of that case. Each such challenge is narrowed down to the
+  contested decision (or decisions, where one action is directed against several)
+  and receives a status: `resolved`, `no_matching_decision` (no candidate can be the
+  contested act, for instance an inspection decision absent from the Commission data),
+  or `unresolved`. See `03_matching/03`.
 - **Identifiers** —
   Commission case numbers (`IV/61`, `COMP/37.792`, `AT.39904`);
   published decision references (`98/531/EC`);
@@ -119,7 +134,10 @@ The released dataset will contain separate tables, each with a data dictionary, 
   `manifest_row_id` (`commission_0001`, …), the row number of the Commission
   document table, and `source_key`, the row's fixed identifier in its source.
   Where one case number covers several decisions adopted on the same date, the
-  dataset adds a letter (`400 A`, `400 B`); these letters are not official.
+  dataset adds a letter to the case number (`IV/33.133-B`, `IV/512A`); these letters
+  are not official. A **decision group** (`candidate_to_merge`) is the number given by
+  hand to all documents of one decision; it identifies a decision throughout the
+  matching.
 
 ---
 
@@ -131,13 +149,18 @@ The released dataset will contain separate tables, each with a data dictionary, 
 | Historical index of DG Competition, `http://ec.europa.eu/competition/antitrust/closed/en/{year}.html` | Yearly lists of antitrust cases closed by formal decision, 1964–2000 | cached pages; retrieval recorded in `source_pages` | `01_commission/04–05` |
 | [EUR-Lex](https://eur-lex.europa.eu/) | Decision texts by CELEX number or Official Journal reference | at download | `01_commission/01, 04, 09` |
 | [DB-COMP](https://db-comp.eu/) (Stylianou & Iacovides) | An independent academic collection of Commission decisions (case types *Agreement* and *Dominance*) | June 2026 update; query in `data/raw/com_dbcomp/html/query.json` | `01_commission/06–08` |
-| CGS list, `input/cgs_decisions_1964_2004.xlsx` | Decisions missing from the three sources above, searched for one by one (`input/commission_manual_injection.csv`); reference for the validation | hand-coded, up to 2004 | `01_commission/09–10`, `03_matching/04` |
+| CGS list, `input/cgs_decisions_1964_2004.xlsx` | Decisions missing from the three sources above, searched for one by one (`input/commission_manual_injection.csv`); reference for the validation | hand-coded; the latest decision listed is of 29 December 2003 | `01_commission/09–10`, `03_matching/04` |
 | [InfoCuria](https://infocuria.curia.europa.eu/) | Court of Justice (`C-`) and General Court (`T-`) cases, their documents, joined cases and appeals | at run time; state in `logs/court_infocuria/` | `02_court/01–04` |
 
 The CGS list is the hand-coded dataset underlying Carree, Günster & Schinkel,
 *European Antitrust Policy 1957–2004: An Analysis of Commission Decisions*,
 Review of Industrial Organization 36(2), 97–131 (2010),
 [doi:10.1007/s11151-010-9237-9](https://doi.org/10.1007/s11151-010-9237-9).
+Obvious errors in the CGS list (case numbers, dates, court case numbers without
+prefix) are corrected in a reviewed copy, `input/cgs2004_appeals_reviewed.xlsx`,
+which `03_matching/04` reads instead of the original when it exists; every change is
+recorded in its column `comments_on_change`, and the original file is left
+unchanged.
 DB-COMP is described in Stylianou & Iacovides, *The goals of EU competition law: a
 comprehensive empirical investigation*, Legal Studies 42(4), 620–648 (2022),
 [doi:10.1017/lst.2022.8](https://doi.org/10.1017/lst.2022.8).
@@ -169,9 +192,9 @@ classify), then four steps that turn their documents into decisions.
 | `10_process_com_manual` | Extracts text from these documents |
 | `11_prepare_final_manifest` | Brings the four sources into one table, one row per document or source entry, and removes documents that are never decisions |
 | `12_classify_final_manifest` | Reads case numbers, dates, CELEX numbers and decision references from each document with a language model, as candidates for the merging by hand |
-| **manual step** | Merging only: rows that represent the same decision get the same `candidate_to_merge` number in `input/final_commission_merge_input.xlsx`, a copy of `12`'s output. Done by hand because identifiers, dates and metadata are inconsistent or wrong across sources; the final check that each row is one decision (see `13`) |
+| **manual step** | Merging only: rows that represent the same decision get the same `candidate_to_merge` number in `analysis/final_commission_manifest_merge_input/final_commission_merge_input.xlsx` (sheet `files`), a copy of `12`'s output. Done by hand because identifiers, dates and metadata are inconsistent or wrong across sources; the final check that each row is one decision (see `13`). Wrong case numbers, dates and titles are corrected in the same file, and duplicate decisions found later (the same decision recorded once with its adoption date and once with its publication date) are merged there |
 | `13_merge_final_manifest` | Merges the rows of each decision |
-| `14_filter_relevant_manifest` | Keeps the decisions in scope that have a date and a downloaded document; result: `output/final_manifest/filtered_final_manifest.xlsx` |
+| `14_filter_relevant_manifest` | Keeps the decisions in scope that have a date and a downloaded document; result: `output/final_manifest/filtered_final_manifest.xlsx` (791 decisions in the current version; 697 merged decisions excluded, with their reasons) |
 
 **Text extraction** is the same in every `process` notebook (described in
 `01_commission/02`): HTML is decoded and cleaned; PDFs are read with PyMuPDF, then
@@ -194,21 +217,49 @@ fragmented words). Texts that still fail are kept and marked `review`.
 |---|---|
 | `01_court_decision_regex` | Finds candidate references to Commission decisions in the court texts: case numbers, published decision references and CELEX numbers. The patterns are deliberately broad and allow for spacing, punctuation and OCR errors |
 | `02_classify_relationship_direct_appeals` | A language model reads each court document with its candidate references and decides, for each, whether the proceeding directly challenges that decision; if not, it assigns a citation role |
-| `03_match_to_manifest` | Matches the references to the decision list. Where a direct challenge matches several decisions, the model reads the judgment to pick the contested one; unresolved cases are kept and flagged |
-| `04_compare_cgs2004_to_manifest` | Compares the decisions and court links up to 2004 with the CGS list, and produces agreement tables and a review queue |
+| `03_match_to_manifest` | Matches the references to the merge input and the decision list, treating all documents of one decision group as one decision. A direct challenge that matches several decisions is narrowed down in a fixed order: a decision adopted after the action was lodged is removed (date check); the adoption date of exactly one candidate in the passage around the reference decides; otherwise the model reads the judgment and chooses one or more candidates, quoting the passage that identifies them. Each challenge records its status and the step that settled it (`resolution_status`, `resolution_method`). Writes the links into both Commission tables and, per court procedure, into `court_decision_links` and `court_cases` |
+| `04_compare_cgs2004_to_manifest` | Compares the decisions and court links with the CGS list: completeness in both directions (retained, excluded by the scope rules, several candidate decisions, not found) and the direct challenges per decision and per link (precision, recall, specificity, accuracy, F1, with Wilson intervals). Decisions of one dossier adopted on the same day are told apart by their titles. Produces three summary tables (also as `.tex`), a crosswalk and a review queue. Measures the links before manual correction |
+| `05_project_cleaned_links` | First run: writes a correction file for the Commission side, `analysis/court_links_cleaning/commission_decisions_cleaned.xlsx`. After the links have been corrected there by hand, the second run carries the corrections over to the court side and writes `output/court_regex/court_manifest_matches_clean.xlsx`, with a list of the changes |
 
-### 4. Citation network — `code/04_citation_network/` (in development)
+### 4. Figures — `code/04_analysis/`
 
-Notebooks that classify court-to-court citations and validate the Commission
-references more broadly. They are still being consolidated; file names with version
-numbers and copy suffixes will be cleaned up before the release.
+| Notebook | What it does |
+|---|---|
+| `01_descriptive_figures` | Draws the figures of the Data Descriptor (Commission decisions, court proceedings, appeal chains, linking and validation) in a uniform monochrome style, as PDF and PNG in `analysis/figure_graphs/`. Run last, once the links have been corrected |
+
+### 5. Citation network — `code/05_citation_network/` (not part of the dataset)
+
+Citations among court cases and Commission decisions, built with the same methods as
+`03_matching`: regex, a language model run in parallel through vLLM with a resumable
+log, and matching. The notebooks are in the repository; their outputs and logs are
+not (`.gitignore`).
+
+| Notebook | What it does |
+|---|---|
+| `01_court_case_regex` | Finds court case numbers (`C-12/85`, `T-201/04 P`, and before 1989 `Case 12/85`, including lists of joined cases) in all court documents |
+| `02_classify_court_to_court` | Assigns each cited case a role (`legal_substantive`, `procedural_evidentiary`, `background_historical`, `remedy_fine_penalty`, `current_case_identifier`, `unclear`). A document's own and joined cases are not sent; answers of the earlier notebook `998` are reused |
+| `03_commission_regex` | Finds court case numbers and Commission identifiers in the Commission documents of the merge input; marks references to the document's own decision and to directives and regulations |
+| `04_classify_commission_citations` | The same roles for the references in Commission documents, plus `not_a_reference` for false hits |
+| `05_match_citations` | Matches court case numbers to procedures and Commission identifiers to decision groups (with a date check: a document cannot cite a later decision) |
+| `06_build_network` | Builds the node table (court procedures, Commission decisions) and the edge table: citations court → court, court → Commission, Commission → court, Commission → Commission, direct challenges (from `03_matching`) and appeals (from `02_court`) |
+
+The model in `02` and `04` reads extracts, not whole documents: the beginning, the
+end and a window around every hit, at most 80,000 characters per request. The
+extracts are written to text files under `data/temp/citation_network/` before any
+request is sent, and a long document is split into several requests instead of being
+set aside. `PREPARE_ONLY=1` stops after writing the extracts.
+
+The earlier notebooks of this folder (`998_…`, `999_…` and the versioned files) are
+kept for reference and will be moved to an `archive/` subfolder.
 
 ### Shared code — `code/00_util/`
 
 Helper modules shared by the notebooks: folder layout (`paths`), reading
 and writing tables (`table_io`), resumable logs (`state`), downloads (`web`), text
-extraction (`text_extraction`), calls to the language model (`llm`) and the
-identifier patterns (`identifiers`). See [code/00_util/README.md](code/00_util/README.md).
+extraction (`text_extraction`), calls to the language model (`llm`), the
+identifier patterns (`identifiers`) and the document extracts read by the language
+model in the citation network (`document_extracts`). See
+[code/00_util/README.md](code/00_util/README.md).
 
 ---
 
@@ -218,16 +269,20 @@ identifier patterns (`identifiers`). See [code/00_util/README.md](code/00_util/R
 |---|---|
 | The Commission decisions of the dataset | `output/final_manifest/filtered_final_manifest.xlsx` (sheet `filtered_manifest`; excluded decisions with reasons in `excluded`) |
 | All Commission documents before merging | `output/final_manifest/final_commission_file_manifest.xlsx` |
-| The merging decisions taken by hand | `input/final_commission_merge_input.xlsx` |
+| The merging decisions taken by hand | `analysis/final_commission_manifest_merge_input/final_commission_merge_input.xlsx` |
 | The scope rules | `input/document_class_complete_rules.xlsx` |
 | One Commission source in detail | `output/com_registry/`, `output/com_legacy/`, `output/com_dbcomp/`, `output/com_manual/` (CSV files, with an `.xlsx` copy for reading) |
 | Court cases, documents and appeals | `output/court_infocuria/court_cases.*`, `court_documents.*`, `court_appeals.*` |
 | References to Commission decisions in court documents | `output/court_regex/court_decision_regex.xlsx` |
 | Direct challenges and citation roles | `output/court_regex/court_direct_appeals.xlsx` |
-| Decision-to-court links | `output/court_regex/court_manifest_matches.xlsx` |
-| Comparison with the CGS list | `output/court_regex/court_manifest_matches_cgs2004.xlsx` and the `.tex` tables next to it |
+| Decision-to-court links, before manual correction | `output/court_regex/court_manifest_matches.xlsx` (sheets `references`, `commission_manifest`, `commission_merge_input`, `court_decision_links`, `court_cases`) |
+| The manual corrections of the links | `analysis/court_links_cleaning/commission_decisions_cleaned.xlsx` |
+| Decision-to-court links, corrected | `output/court_regex/court_manifest_matches_clean.xlsx` |
+| Comparison with the CGS list | `output/court_regex/court_manifest_matches_cgs2004.xlsx` and the `.tex` tables next to it (`cgs2004_coverage.tex`, `cgs2004_appeal_validation.tex`, `cgs2004_appeal_metrics.tex`) |
+| The figures | `analysis/figure_graphs/` |
+| The citation network | `output/citation_network/` (not in git) |
 | Downloaded files and extracted texts | `data/raw/<source>/`, `data/processed/<source>/text/` (not in git) |
-| What a notebook did on its last run | `logs/<source>/` (not in git) |
+| What a notebook did on its last run | `logs/<source>/` (not in git), for example the model's choices among candidate decisions in `logs/court_regex/direct_appeal_match_resolution.jsonl` |
 
 ---
 
@@ -249,6 +304,10 @@ identifier patterns (`identifiers`). See [code/00_util/README.md](code/00_util/R
 | `VLLM_API_KEY` | `EMPTY` | Key, if the server requires one |
 | `VLLM_MODEL` | `google/gemma-4-31B-it` | Model name |
 | `ECCJEU_PROJECT_ROOT` | the folder above `code/` | Repository root, if the notebooks are started elsewhere |
+| `RUN_MODE` | `update` | Language-model notebooks: `update` sends only what has no successful answer; `redo_all` starts again; `rebuild_excel` only rebuilds the tables from the log |
+| `CGS2004_FILE` | the reviewed copy if present, else the original | Another CGS file for `03_matching/04` |
+| `COURT_TO_COURT_WORKERS`, `COMMISSION_CITATION_WORKERS` | `8` | Concurrent requests in `05_citation_network/02` and `04` |
+| `PREPARE_ONLY` | `0` | `1`: `05_citation_network/02` and `04` write the document extracts and send nothing |
 
 ## Installation
 
@@ -279,6 +338,11 @@ Start Jupyter from the repository root and run the notebooks in the order above:
 - The merging step between `01_commission/12` and `13` is done by hand. Re-running
   `11` renumbers its rows; `source_key` identifies each row independently of that
   number.
+- After `03_matching/03` and `04`, run `03_matching/05` once to create the correction
+  file, correct the links there by hand, and run `05` again; then run the figures
+  (`04_analysis/01`). A correction of the merge input requires `01_commission/13`,
+  `14` and `03_matching/03`–`04` to be run again; `03` sends to the model only the
+  challenges whose candidates have changed.
 - The language-model steps need the vLLM server running. They run at temperature
   zero, but their results are not guaranteed to be identical between runs; the
   model outputs used for the release are deposited with the dataset, and the served
@@ -294,19 +358,24 @@ ec_cjeu/
 │   ├── 00_util/              # shared helper modules
 │   ├── 01_commission/        # four Commission sources → one decision list
 │   ├── 02_court/             # InfoCuria cases, documents, appeals
-│   ├── 03_matching/          # references → direct challenges → links → validation
-│   └── 04_citation_network/  # citation classification (in development)
+│   ├── 03_matching/          # references → direct challenges → links → validation → correction
+│   ├── 04_analysis/          # figures for the Data Descriptor
+│   └── 05_citation_network/  # citation network (not part of the dataset)
 ├── input/                    # source snapshots and hand-curated tables (below)
 ├── output/                   # tables produced by the notebooks
 │   ├── com_registry/  com_legacy/  com_dbcomp/  com_manual/
 │   ├── final_manifest/       # Commission documents, merged and filtered decisions
 │   ├── court_infocuria/      # court cases, documents, appeals
-│   └── court_regex/          # references, direct challenges, links, validation
+│   ├── court_regex/          # references, direct challenges, links, validation
+│   └── citation_network/     # not in git: citation network
 ├── data/                     # not in git: raw downloads and extracted text
 │   ├── raw/<source>/
 │   └── processed/<source>/
 ├── logs/                     # not in git: download, processing and model logs
-├── analysis/                 # manual analyses of the data (optional)
+├── analysis/                 # hand-curated working files and figures
+│   ├── final_commission_manifest_merge_input/   # the merging by hand
+│   ├── court_links_cleaning/                     # the manual correction of the links
+│   └── figure_graphs/                            # figures of 04_analysis
 ├── requirements.txt
 └── LICENSE
 ```
@@ -317,10 +386,15 @@ ec_cjeu/
 |---|---|
 | `case-data-AT.json` | Snapshot of the Commission antitrust case registry (30 June 2026) |
 | `cgs_decisions_1964_2004.xlsx` | The CGS list of decisions up to 2004, one row per decision (517). Notebook 09 uses `int_id`; notebook 04 uses `case_id` (the same number), `appeal` (1 if appealed), `appeal_court` (`no`, `CFI`, `ECJ`) and `court_case_linked` (the court cases; empty if none) |
+| `cgs2004_appeals_reviewed.xlsx` | Optional: the CGS list with errors corrected after checking the published decisions, each change noted in `comments_on_change`; read by `03_matching/04` instead of the original |
+| `cgs2004_appeal_review.csv` | Optional: court links of single decisions verified against official records, for `03_matching/04` |
 | `commission_manual_injection.csv` | Decisions from the CGS list added by hand, with source URLs |
-| `final_commission_merge_input.xlsx` | The merging by hand: rows that describe the same decision |
 | `document_class_complete_rules.xlsx` | Keep or exclude rule for each class label |
 | `infocuria_manual_citations.xlsx` | Hand-curated court documents citing Commission decisions |
+
+The merging by hand is kept in `analysis/final_commission_manifest_merge_input/`
+(see the manual step above); `input/final_commission_merge_input.xlsx` is an older
+copy and is no longer read.
 
 `andrea_input.*` (an earlier copy of the CGS list, with errors corrected in
 `cgs_decisions_1964_2004.xlsx`), `com_final_commission.xlsx`, `commission_manifest_editable.csv` and
@@ -361,6 +435,17 @@ Disagreements are checked by hand against Curia and EUR-Lex, and precision and r
 are computed from those hand-checked decisions. A hand-labelled sample of references
 from after 2004 checks the language-model classifications for the later period.
 
+The comparison uses the links as produced by the code, before manual correction, so
+that it measures the classification and matching themselves. With the CGS list as
+reference, it reports, per decision, precision, recall, specificity, accuracy and
+F1, and, per link between a decision and a court case, precision and recall, each
+with a 95% Wilson interval; each disagreement is tagged with its likely cause
+(missed, extra, joined case listed here only, appeal to the Court of Justice listed
+by CGS). In the current version, the dataset finds the direct challenges of the
+decisions in both lists with a precision and recall above 0.96 per decision and per
+link; the remaining differences are mostly challenges from before 1988 whose
+judgments cite the decision by its date only.
+
 ## Known limitations
 
 - No source is complete, and some decisions could not be retrieved from any of them;
@@ -376,8 +461,16 @@ from after 2004 checks the language-model classifications for the later period.
   ended by order are not linked, although they did challenge the decision.
 - Rejections of complaints are not part of the decision list, although they can be
   challenged in court.
-- Some direct challenges match several candidate decisions and could not be resolved
-  automatically; they are flagged as unresolved.
+- Some direct challenges match several candidate decisions. Most are settled by the
+  date rules; the rest are decided by the language model from the judgment, and any
+  challenge it cannot settle is flagged as unresolved.
+- A direct challenge whose contested act is not in the Commission data (an inspection
+  decision, a request for information) has no matching decision and is not linked.
+- Older judgments often cite the contested decision only by its date; such references
+  are not found by the identifier patterns.
+- Decisions under Article 90(3) EEC addressed to Member States carry no case number
+  in either source, so the comparison with the CGS list, which matches by case number
+  and date, does not find them.
 - Language-model outputs can vary between runs.
 
 ## Reuse of the sources
